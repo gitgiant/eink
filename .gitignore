@@ -1,0 +1,5 @@
+secrets.h
+backup/
+build/
+__pycache__/
+*.pyc
