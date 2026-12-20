@@ -69,6 +69,8 @@ class Ui {
   uint32_t lastActivity_ = 0, lastHello_ = 0;
 
   int find(int id) const;
+  // Takes a value the host sent; the panel is redrawn only if it is new.
+  template <typename T> void set(T& was, const T& now) { if (!(was == now)) { was = now; dirty_ = true; } }
   void open(int index);
   void change(Node& n, int by, int repeat);
   void activate(int index);

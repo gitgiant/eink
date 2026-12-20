@@ -62,17 +62,15 @@ void Ui::onMessage(const uint8_t* data, int len) {
   } else if (!strcmp(t, "v")) {
     int i = find(d["id"] | -1);
     if (i < 0) return;
-    if (d["v"].is<int>()) nodes_[i].value = d["v"];
-    if (d["x"].is<const char*>()) nodes_[i].text = d["x"].as<const char*>();
-    dirty_ = true;
+    if (d["v"].is<int>()) set(nodes_[i].value, d["v"].as<int>());
+    if (d["x"].is<const char*>()) set(nodes_[i].text, String(d["x"].as<const char*>()));
   } else if (!strcmp(t, "vs")) {
     for (JsonArray one : d["s"].as<JsonArray>()) {
       int i = find(one[0] | -1);
       if (i < 0) continue;
-      if (one[1].is<int>()) nodes_[i].value = one[1];
-      if (one[2].is<const char*>()) nodes_[i].text = one[2].as<const char*>();
+      if (one[1].is<int>()) set(nodes_[i].value, one[1].as<int>());
+      if (one[2].is<const char*>()) set(nodes_[i].text, String(one[2].as<const char*>()));
     }
-    dirty_ = true;
   } else if (!strcmp(t, "l")) {
     int i = find(d["id"] | -1);
     if (i < 0) return;

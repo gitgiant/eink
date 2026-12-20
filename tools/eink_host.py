@@ -28,6 +28,37 @@ def crc16(data, crc=0xFFFF):
     return crc
 
 
+def frame(channel, payload):
+    body = bytes([channel]) + struct.pack("<H", len(payload)) + payload
+    return b"\xA5\x5A" + body + struct.pack("<H", crc16(body))
+
+
+def split_frames(buf):
+    """The whole frames at the start of `buf`: ([(channel, payload)], what is left, damaged ones)."""
+    frames, bad = [], 0
+    while True:
+        start = buf.find(b"\xA5\x5A")
+        if start < 0:
+            return frames, buf[-1:], bad
+        if len(buf) < start + 5:
+            return frames, buf[start:], bad
+        n = struct.unpack("<H", buf[start + 3:start + 5])[0]
+        end = start + 5 + n + 2
+        if n > 4096:
+            buf = buf[start + 2:]
+            bad += 1
+            continue
+        if len(buf) < end:
+            return frames, buf[start:], bad
+        body = buf[start + 2:end - 2]
+        if crc16(body) == struct.unpack("<H", buf[end - 2:end])[0]:
+            frames.append((body[0], body[3:]))
+            buf = buf[end:]
+        else:
+            bad += 1
+            buf = buf[start + 2:]
+
+
 class Term:
     """The serial link to a terminal. poll() returns the frames that have arrived."""
 
@@ -42,39 +73,14 @@ class Term:
         self.shot = bytearray()
 
     def send(self, channel, payload):
-        body = bytes([channel]) + struct.pack("<H", len(payload)) + payload
-        self.s.write(b"\xA5\x5A" + body + struct.pack("<H", crc16(body)))
+        self.s.write(frame(channel, payload))
 
     def say(self, **message):
         self.send(CH_UI, json.dumps(message, separators=(",", ":")).encode())
 
     def poll(self):
-        self.buf += self.s.read(65536)
-        frames = []
-        while True:
-            start = self.buf.find(b"\xA5\x5A")
-            if start < 0:
-                self.buf = self.buf[-1:]
-                break
-            if len(self.buf) < start + 5:
-                self.buf = self.buf[start:]
-                break
-            n = struct.unpack("<H", self.buf[start + 3:start + 5])[0]
-            end = start + 5 + n + 2
-            if n > 4096:
-                self.buf = self.buf[start + 2:]
-                self.bad += 1
-                continue
-            if len(self.buf) < end:
-                self.buf = self.buf[start:]
-                break
-            body = self.buf[start + 2:end - 2]
-            if crc16(body) == struct.unpack("<H", self.buf[end - 2:end])[0]:
-                frames.append((body[0], body[3:]))
-                self.buf = self.buf[end:]
-            else:
-                self.bad += 1
-                self.buf = self.buf[start + 2:]
+        frames, self.buf, bad = split_frames(self.buf + self.s.read(65536))
+        self.bad += bad
         return frames
 
 
