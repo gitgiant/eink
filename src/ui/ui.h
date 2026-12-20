@@ -1,0 +1,82 @@
+// The terminal's menus. A host describes a tree of nodes over the link (channel 0, one JSON
+// object a frame); the terminal shows it, lets the dial and buttons move through it, and tells
+// the host what was changed. It knows nothing about what the nodes mean.
+//
+// Node kinds ("k"):
+//   "m" menu: a list of its children.            "p" page: its children drawn where they say.
+//   "v" value: a whole number 0..max, with a text the host supplies ("440 Hz").
+//   "t" text: a line the host sets.              "a" action: a thing to trigger.
+//   "l" list: items the host supplies, one of which can be picked.
+//
+// Host to terminal:
+//   {"t":"reset"}                                   forget every node
+//   {"t":"n","id":7,"p":2,"k":"v","n":"Cutoff","max":200,"v":120,"x":"1.2 kHz"}   add a node
+//        on a page's child: "px","py" where, "f" font 0..3.
+//   {"t":"page","id":1,"dial":11,"ok":12}           on that page the dial turns value 11 and the
+//                                                   press triggers node 12
+//   {"t":"ready","home":1,"menu":2}                 the tree is complete: show `home`
+//   {"t":"v","id":7,"v":121,"x":"1.3 kHz"}          a value (and its text) changed; "x" alone for a text
+//   {"t":"vs","s":[[7,121,"1.3 kHz"],...]}          the same for many
+//   {"t":"l","id":9,"i":["A","B"],"sel":0}          a list's items
+//   {"t":"bar","x":"Ch 3  120 bpm"}                 the text at the right of the title bar
+//   {"t":"key","k":"up"}                            press a key (up, down, ok, menu, back)
+//   {"t":"shot"}                                    send what is on the panel (channel 254, then shot_end)
+// Terminal to host:
+//   {"t":"hello","w":792,"h":272}                   every 2 s until "ready"
+//   {"t":"v","id":7,"v":121}                        the user changed a value
+//   {"t":"a","id":12}                               the user triggered an action
+//   {"t":"p","id":9,"i":1}                          the user picked a list item
+//   {"t":"open","id":5}                             a menu, list or page was opened
+//   {"t":"key","k":"up","r":0}                      a key event (r: repeat count)
+//   {"t":"drawn","ms":470,"full":0,"n":3}           the panel was updated
+#pragma once
+#include <Arduino.h>
+#include <vector>
+#include "../board/panel.h"
+#include "../board/keys.h"
+#include "../link/link.h"
+
+namespace eink {
+
+struct Node {
+  int id = 0, parent = -1;
+  char kind = 'm';
+  String name, text;
+  int max = 1, value = 0;
+  int px = 0, py = 0, font = 1;   // on a page
+  int dial = -1, ok = -1;         // of a page
+  std::vector<String> items;      // of a list
+  int sel = -1;
+  int cursor = 0, top = 0;        // where the user is in a menu or list
+  std::vector<int> kids;          // indexes into the node table
+};
+
+class Ui {
+ public:
+  void begin(Panel& panel, Link& link, Keys& keys);
+  void onMessage(const uint8_t* data, int len);
+  void onKey(const KeyEvent& e);
+  void tick();
+
+ private:
+  Panel* panel_ = nullptr;
+  Link* link_ = nullptr;
+  Keys* keys_ = nullptr;
+  std::vector<Node> nodes_;
+  bool ready_ = false, dirty_ = true, editing_ = false, shot_ = false;
+  int cur_ = -1, home_ = -1, menu_ = -1;   // node indexes
+  String bar_;
+  uint32_t lastActivity_ = 0, lastHello_ = 0;
+
+  int find(int id) const;
+  void open(int index);
+  void change(Node& n, int by, int repeat);
+  void activate(int index);
+  void render();
+  void renderMenu(Node& n);
+  void renderPage(Node& n);
+  void row(int i, const String& name, const String& value, int bar, bool cursor, bool inverted);
+  void sendShot();
+};
+
+}

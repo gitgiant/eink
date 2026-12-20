@@ -1,0 +1,307 @@
+#include "ui.h"
+#include <ArduinoJson.h>
+#include <Fonts/FreeSans9pt7b.h>
+#include <Fonts/FreeSans12pt7b.h>
+#include <Fonts/FreeSansBold12pt7b.h>
+#include <Fonts/FreeSansBold18pt7b.h>
+#include <Fonts/FreeSansBold24pt7b.h>
+
+namespace eink {
+
+const int BAR_H = 34, ROW_H = 34, ROWS = (H - BAR_H) / ROW_H;
+const int FULL_AFTER = 30;            // partial updates before a full refresh is due
+const uint32_t FULL_IDLE_MS = 4000;   // and only once the user has been still this long
+static const GFXfont* const FONTS[] = {&FreeSans9pt7b, &FreeSansBold12pt7b, &FreeSansBold18pt7b, &FreeSansBold24pt7b};
+
+void Ui::begin(Panel& panel, Link& link, Keys& keys) {
+  panel_ = &panel; link_ = &link; keys_ = &keys;
+}
+
+int Ui::find(int id) const {
+  for (size_t i = 0; i < nodes_.size(); i++) if (nodes_[i].id == id) return i;
+  return -1;
+}
+
+static void sendJson(Link* link, JsonDocument& d) {
+  String s;
+  serializeJson(d, s);
+  link->send(CH_UI, s);
+}
+
+// ---- messages from the host ----
+
+void Ui::onMessage(const uint8_t* data, int len) {
+  JsonDocument d;
+  if (deserializeJson(d, data, len)) return;
+  const char* t = d["t"] | "";
+  if (!strcmp(t, "reset")) {
+    nodes_.clear();
+    ready_ = editing_ = false;
+    cur_ = home_ = menu_ = -1;
+    dirty_ = true;
+  } else if (!strcmp(t, "n")) {
+    Node n;
+    n.id = d["id"] | 0;
+    n.kind = (d["k"] | "m")[0];
+    n.name = d["n"] | "";
+    n.text = d["x"] | "";
+    n.max = d["max"] | 1;
+    n.value = d["v"] | 0;
+    n.px = d["px"] | 0; n.py = d["py"] | 0; n.font = constrain(d["f"] | 1, 0, 3);
+    n.dial = d["dial"] | -1; n.ok = d["ok"] | -1;
+    int parent = d["p"].is<int>() ? find(d["p"]) : -1;
+    n.parent = parent;
+    nodes_.push_back(n);
+    if (parent >= 0) nodes_[parent].kids.push_back(nodes_.size() - 1);
+  } else if (!strcmp(t, "ready")) {
+    home_ = find(d["home"] | -1);
+    menu_ = find(d["menu"] | -1);
+    cur_ = home_ >= 0 ? home_ : menu_;
+    ready_ = cur_ >= 0;
+    dirty_ = true;
+  } else if (!strcmp(t, "v")) {
+    int i = find(d["id"] | -1);
+    if (i < 0) return;
+    if (d["v"].is<int>()) nodes_[i].value = d["v"];
+    if (d["x"].is<const char*>()) nodes_[i].text = d["x"].as<const char*>();
+    dirty_ = true;
+  } else if (!strcmp(t, "vs")) {
+    for (JsonArray one : d["s"].as<JsonArray>()) {
+      int i = find(one[0] | -1);
+      if (i < 0) continue;
+      if (one[1].is<int>()) nodes_[i].value = one[1];
+      if (one[2].is<const char*>()) nodes_[i].text = one[2].as<const char*>();
+    }
+    dirty_ = true;
+  } else if (!strcmp(t, "l")) {
+    int i = find(d["id"] | -1);
+    if (i < 0) return;
+    Node& n = nodes_[i];
+    n.items.clear();
+    for (JsonVariant item : d["i"].as<JsonArray>()) n.items.push_back(item.as<const char*>());
+    n.sel = d["sel"] | -1;
+    if (n.cursor >= (int)n.items.size()) n.cursor = n.top = 0;
+    dirty_ = true;
+  } else if (!strcmp(t, "page")) {
+    int i = find(d["id"] | -1);
+    if (i < 0) return;
+    nodes_[i].dial = d["dial"] | -1;
+    nodes_[i].ok = d["ok"] | -1;
+  } else if (!strcmp(t, "bar")) {
+    bar_ = d["x"] | "";
+    dirty_ = true;
+  } else if (!strcmp(t, "key")) {
+    keys_->inject(keyByName(d["k"] | ""));
+  } else if (!strcmp(t, "shot")) {
+    shot_ = true;
+  }
+}
+
+// ---- keys ----
+
+void Ui::open(int index) {
+  if (index < 0) return;
+  cur_ = index;
+  editing_ = false;
+  Node& n = nodes_[cur_];
+  if (n.kind == 'l' && n.sel >= 0) n.cursor = n.sel;
+  JsonDocument d;
+  d["t"] = "open"; d["id"] = n.id;
+  sendJson(link_, d);
+}
+
+// Turns a value by one click, or by more the longer the dial is held.
+void Ui::change(Node& n, int by, int repeat) {
+  int step = repeat < 6 ? 1 : repeat < 16 ? max(1, n.max / 50) : max(1, n.max / 20);
+  int v = constrain(n.value + by * step, 0, n.max);
+  if (v == n.value) return;
+  n.value = v;
+  JsonDocument d;
+  d["t"] = "v"; d["id"] = n.id; d["v"] = v;
+  sendJson(link_, d);   // the host acts on it now; the panel follows when it can
+}
+
+void Ui::activate(int index) {
+  Node& n = nodes_[index];
+  if (n.kind == 'm' || n.kind == 'p' || n.kind == 'l') open(index);
+  else if (n.kind == 'v') editing_ = true;
+  else if (n.kind == 'a') {
+    JsonDocument d;
+    d["t"] = "a"; d["id"] = n.id;
+    sendJson(link_, d);
+  }
+}
+
+void Ui::onKey(const KeyEvent& e) {
+  JsonDocument d;
+  d["t"] = "key"; d["k"] = keyName(e.key); d["r"] = e.repeat;
+  sendJson(link_, d);
+  lastActivity_ = millis();
+  if (!ready_ || cur_ < 0) return;
+  dirty_ = true;
+  Node& n = nodes_[cur_];
+  if (e.key == KEY_MENU) { open(n.kind == 'p' ? menu_ : home_ >= 0 ? home_ : menu_); return; }
+
+  if (n.kind == 'p') {
+    int dial = find(n.dial), ok = find(n.ok);
+    if (e.key == KEY_UP && dial >= 0) change(nodes_[dial], 1, e.repeat);
+    else if (e.key == KEY_DOWN && dial >= 0) change(nodes_[dial], -1, e.repeat);
+    else if (e.key == KEY_OK && ok >= 0) activate(ok);
+    return;
+  }
+
+  int count = n.kind == 'l' ? n.items.size() : n.kids.size();
+  if (editing_ && n.kind == 'm' && n.cursor < count) {
+    Node& v = nodes_[n.kids[n.cursor]];
+    if (e.key == KEY_UP) change(v, 1, e.repeat);
+    else if (e.key == KEY_DOWN) change(v, -1, e.repeat);
+    else editing_ = false;   // press or Back: done
+    return;
+  }
+  if (e.key == KEY_UP && n.cursor > 0) n.cursor--;
+  else if (e.key == KEY_DOWN && n.cursor < count - 1) n.cursor++;
+  else if (e.key == KEY_BACK) open(n.parent >= 0 ? n.parent : home_ >= 0 ? home_ : cur_);
+  else if (e.key == KEY_OK && n.cursor < count) {
+    if (n.kind == 'l') {
+      n.sel = n.cursor;
+      JsonDocument p;
+      p["t"] = "p"; p["id"] = n.id; p["i"] = n.cursor;
+      sendJson(link_, p);
+      if (n.parent >= 0) open(n.parent);
+    } else activate(n.kids[n.cursor]);
+  }
+  if (n.cursor < n.top) n.top = n.cursor;
+  if (n.cursor >= n.top + ROWS) n.top = n.cursor - ROWS + 1;
+}
+
+// ---- drawing ----
+
+static int textWidth(GFXcanvas1& c, const String& s) {
+  int16_t x, y; uint16_t w, h;
+  c.getTextBounds(s, 0, 0, &x, &y, &w, &h);
+  return w + x;
+}
+
+void Ui::row(int i, const String& name, const String& value, int bar, bool cursor, bool inverted) {
+  GFXcanvas1& c = panel_->canvas;
+  int y = BAR_H + i * ROW_H, w = W - 12;
+  uint16_t ink = inverted ? WHITE : BLACK, paper = inverted ? BLACK : WHITE;
+  if (inverted) c.fillRect(0, y, w, ROW_H, BLACK);
+  else if (cursor) { c.drawRect(0, y, w, ROW_H, BLACK); c.drawRect(1, y + 1, w - 2, ROW_H - 2, BLACK); c.fillRect(0, y, 8, ROW_H, BLACK); }
+  c.setTextColor(ink);
+  c.setFont(&FreeSansBold12pt7b);
+  c.setCursor(18, y + 24);
+  c.print(name);
+  c.setFont(&FreeSans12pt7b);
+  c.setCursor(w - 14 - textWidth(c, value), y + 24);
+  c.print(value);
+  if (bar >= 0) {   // 0..1000: how far along its range a value is
+    const int bx = 400, bw = 150, by = y + 12, bh = 10;
+    c.drawRect(bx, by, bw, bh, ink);
+    c.fillRect(bx, by, (long)bw * bar / 1000, bh, ink);
+    (void)paper;
+  }
+}
+
+void Ui::renderMenu(Node& n) {
+  GFXcanvas1& c = panel_->canvas;
+  c.fillRect(0, 0, W, BAR_H, BLACK);
+  c.setTextColor(WHITE);
+  c.setFont(&FreeSansBold12pt7b);
+  String title = n.name;
+  for (int p = n.parent; p >= 0 && nodes_[p].kind == 'm' && nodes_[p].parent >= 0; p = nodes_[p].parent)
+    title = nodes_[p].name + " / " + title;
+  c.setCursor(12, 24);
+  c.print(title);
+  c.setFont(&FreeSans12pt7b);
+  c.setCursor(W - 12 - textWidth(c, bar_), 24);
+  c.print(bar_);
+
+  int count = n.kind == 'l' ? n.items.size() : n.kids.size();
+  for (int i = 0; i < ROWS && n.top + i < count; i++) {
+    int k = n.top + i;
+    bool cursor = k == n.cursor;
+    if (n.kind == 'l') { row(i, n.items[k], k == n.sel ? "current" : "", -1, cursor, false); continue; }
+    Node& kid = nodes_[n.kids[k]];
+    String value = kid.text;
+    int bar = -1;
+    if (kid.kind == 'm' || kid.kind == 'p') value = ">";
+    else if (kid.kind == 'l') value = kid.sel >= 0 && kid.sel < (int)kid.items.size() ? kid.items[kid.sel] : String(">");
+    else if (kid.kind == 'v' && kid.max > 1) bar = 1000L * kid.value / kid.max;
+    row(i, kid.name, value, bar, cursor, cursor && editing_);
+  }
+  if (count > ROWS) {   // where the window is in the list
+    int track = H - BAR_H, th = max(12, track * ROWS / count), ty = BAR_H + (long)(track - th) * n.top / (count - ROWS);
+    c.drawFastVLine(W - 5, BAR_H, track, BLACK);
+    c.fillRect(W - 8, ty, 7, th, BLACK);
+  }
+  if (!count) { c.setTextColor(BLACK); c.setCursor(18, BAR_H + 24); c.print("(empty)"); }
+}
+
+void Ui::renderPage(Node& n) {
+  GFXcanvas1& c = panel_->canvas;
+  c.setTextColor(BLACK);
+  for (int k : n.kids) {
+    Node& kid = nodes_[k];
+    c.setFont(FONTS[kid.font]);
+    c.setCursor(kid.px, kid.py);
+    c.print(kid.kind == 't' || kid.name.isEmpty() ? kid.text : kid.name + "  " + kid.text);
+  }
+}
+
+void Ui::render() {
+  GFXcanvas1& c = panel_->canvas;
+  c.fillScreen(WHITE);
+  if (!ready_ || cur_ < 0) {
+    c.setTextColor(BLACK);
+    c.setFont(&FreeSansBold18pt7b);
+    c.setCursor(24, 120);
+    c.print("Waiting for a host");
+    c.setFont(&FreeSans9pt7b);
+    c.setCursor(24, 160);
+    c.print("eink terminal, serial link at 230400 baud");
+    return;
+  }
+  Node& n = nodes_[cur_];
+  if (n.kind == 'p') renderPage(n); else renderMenu(n);
+}
+
+void Ui::sendShot() {
+  const uint8_t* buf = panel_->canvas.getBuffer();
+  uint8_t part[4 + 1024];
+  for (uint32_t off = 0; off < (uint32_t)Panel::BYTES; off += 1024) {
+    int n = min(1024, Panel::BYTES - (int)off);
+    memcpy(part, &off, 4);
+    memcpy(part + 4, buf + off, n);
+    link_->send(CH_SHOT, part, n + 4);
+  }
+  JsonDocument d;
+  d["t"] = "shot_end"; d["w"] = W; d["h"] = H; d["bytes"] = Panel::BYTES;
+  sendJson(link_, d);
+}
+
+void Ui::tick() {
+  uint32_t now = millis();
+  if (!ready_ && now - lastHello_ >= 2000) {
+    lastHello_ = now;
+    JsonDocument d;
+    d["t"] = "hello"; d["w"] = W; d["h"] = H;
+    sendJson(link_, d);
+  }
+  bool full = !dirty_ && panel_->partials() >= FULL_AFTER && now - lastActivity_ > FULL_IDLE_MS;
+  if (dirty_ || full) {
+    dirty_ = false;
+    render();
+    uint32_t ms = panel_->show(full);
+    if (ms) {
+      JsonDocument d;
+      d["t"] = "drawn"; d["ms"] = ms; d["full"] = full ? 1 : 0; d["n"] = panel_->partials();
+      sendJson(link_, d);
+    }
+  } else if (shot_) {
+    shot_ = false;
+    sendShot();
+  }
+}
+
+}

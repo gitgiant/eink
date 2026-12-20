@@ -1,0 +1,191 @@
+"""The host's end of the terminal's serial link, for a computer: frames, JSON messages, a
+screenshot as a PNG, and a small local control port so another shell can press keys and take
+screenshots while a host program runs.
+
+    python eink_host.py PORT demo          # a demo menu, to try the terminal with no other host
+    python eink_host.py key up|down|ok|menu|back     # to a running host program
+    python eink_host.py shot FILE.png
+
+Needs pyserial. The messages are described in src/ui/ui.h.
+"""
+import asyncio
+import json
+import struct
+import sys
+import time
+import zlib
+
+CH_UI, CH_SHOT = 0, 254
+CONTROL_PORT = 47815
+W, H = 792, 272
+
+
+def crc16(data, crc=0xFFFF):
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021 if crc & 0x8000 else crc << 1) & 0xFFFF
+    return crc
+
+
+class Term:
+    """The serial link to a terminal. poll() returns the frames that have arrived."""
+
+    def __init__(self, port, baud=230400):
+        import serial
+        self.s = serial.Serial()
+        self.s.port, self.s.baudrate, self.s.timeout = port, baud, 0
+        self.s.dtr = self.s.rts = False   # do not hold the board in reset
+        self.s.open()
+        self.buf = b""
+        self.bad = 0
+        self.shot = bytearray()
+
+    def send(self, channel, payload):
+        body = bytes([channel]) + struct.pack("<H", len(payload)) + payload
+        self.s.write(b"\xA5\x5A" + body + struct.pack("<H", crc16(body)))
+
+    def say(self, **message):
+        self.send(CH_UI, json.dumps(message, separators=(",", ":")).encode())
+
+    def poll(self):
+        self.buf += self.s.read(65536)
+        frames = []
+        while True:
+            start = self.buf.find(b"\xA5\x5A")
+            if start < 0:
+                self.buf = self.buf[-1:]
+                break
+            if len(self.buf) < start + 5:
+                self.buf = self.buf[start:]
+                break
+            n = struct.unpack("<H", self.buf[start + 3:start + 5])[0]
+            end = start + 5 + n + 2
+            if n > 4096:
+                self.buf = self.buf[start + 2:]
+                self.bad += 1
+                continue
+            if len(self.buf) < end:
+                self.buf = self.buf[start:]
+                break
+            body = self.buf[start + 2:end - 2]
+            if crc16(body) == struct.unpack("<H", self.buf[end - 2:end])[0]:
+                frames.append((body[0], body[3:]))
+                self.buf = self.buf[end:]
+            else:
+                self.bad += 1
+                self.buf = self.buf[start + 2:]
+        return frames
+
+
+def png(bits, w=W, h=H):
+    """A 1-bit picture (a set bit is white, rows padded to bytes) as PNG bytes."""
+    stride = (w + 7) // 8
+    raw = b"".join(b"\0" + bytes(bits[y * stride:(y + 1) * stride]) for y in range(h))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 1, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+class Host:
+    """Runs a Term inside asyncio: calls on_message(dict) for each JSON message, and serves the
+    control port (key presses and screenshots from another shell)."""
+
+    def __init__(self, port, on_message):
+        self.term = Term(port)
+        self.on_message = on_message
+        self.shot_waiters = []
+        self.log = []          # the last messages from the terminal, for "log"
+
+    async def run(self):
+        server = await asyncio.start_server(self.control, "127.0.0.1", CONTROL_PORT)
+        async with server:
+            while True:
+                for channel, payload in self.term.poll():
+                    if channel == CH_SHOT:
+                        off = struct.unpack("<I", payload[:4])[0]
+                        if off == 0:
+                            self.term.shot = bytearray()
+                        self.term.shot += payload[4:]
+                    elif channel == CH_UI:
+                        try:
+                            m = json.loads(payload)
+                        except ValueError:
+                            continue
+                        self.log = (self.log + [m])[-200:]
+                        if m.get("t") == "shot_end":
+                            for f in self.shot_waiters:
+                                f.set_result(bytes(self.term.shot))
+                            self.shot_waiters = []
+                        else:
+                            r = self.on_message(m)
+                            if asyncio.iscoroutine(r):
+                                await r
+                await asyncio.sleep(0.004)
+
+    async def control(self, reader, writer):
+        words = (await reader.readline()).decode().split()
+        reply = "ok"
+        if words[:1] == ["key"]:
+            for k in words[1:]:
+                self.term.say(t="key", k=k)
+                await asyncio.sleep(0.05)
+        elif words[:1] == ["shot"]:
+            f = asyncio.get_running_loop().create_future()
+            self.shot_waiters.append(f)
+            self.term.say(t="shot")
+            try:
+                bits = await asyncio.wait_for(f, 8)
+                open(words[1], "wb").write(png(bits))
+                reply = f"saved {words[1]} ({len(bits)} bytes, {self.term.bad} bad frames so far)"
+            except asyncio.TimeoutError:
+                reply = "no screenshot arrived"
+        elif words[:1] == ["log"]:
+            reply = "\n".join(json.dumps(m) for m in self.log[-int(words[1]) if len(words) > 1 else -20:])
+        writer.write((reply + "\n").encode())
+        await writer.drain()
+        writer.close()
+
+
+def control(*words):
+    """Send one command to a running host program and print the answer."""
+    import socket
+    with socket.create_connection(("127.0.0.1", CONTROL_PORT), timeout=15) as s:
+        s.sendall((" ".join(words) + "\n").encode())
+        print(s.makefile().read().strip())
+
+
+def demo(port):
+    """A small menu with no real host behind it."""
+    def on_message(m):
+        if m.get("t") == "hello":
+            t = host.term
+            t.say(t="reset")
+            t.say(t="n", id=1, k="p", n="Home", dial=11, ok=12)
+            t.say(t="n", id=10, p=1, k="t", x="eink terminal demo", px=16, py=50, f=3)
+            t.say(t="n", id=11, p=1, k="v", n="Dial", max=20, v=5, x="5", px=16, py=110, f=2)
+            t.say(t="n", id=12, p=1, k="a", n="Press")
+            t.say(t="n", id=2, k="m", n="Menu")
+            for i in range(12):
+                t.say(t="n", id=20 + i, p=2, k="v", n=f"Value {i + 1}", max=100, v=i * 8, x=f"{i * 8}%")
+            t.say(t="n", id=40, p=2, k="l", n="List")
+            t.say(t="l", id=40, i=["One", "Two", "Three"], sel=1)
+            t.say(t="ready", home=1, menu=2)
+        elif m.get("t") == "v":
+            host.term.say(t="v", id=m["id"], x=f"{m['v']}%" if m["id"] >= 20 else str(m["v"]))
+        if m.get("t") != "drawn":
+            print(m)
+    host = Host(port, on_message)
+    asyncio.run(host.run())
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if len(a) >= 2 and a[1] == "demo":
+        demo(a[0])
+    elif a:
+        control(*a)
+    else:
+        print(__doc__)
