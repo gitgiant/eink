@@ -53,7 +53,10 @@ struct Node {
 
 class Ui {
  public:
-  void begin(Panel& panel, Link& link, Keys& keys);
+  // With a second link the terminal says hello on both, and then talks on the one a host
+  // answered on (heardOn).
+  void begin(Panel& panel, Link& link, Keys& keys, Link* second = nullptr);
+  void heardOn(Link& link);
   void onMessage(const uint8_t* data, int len);
   void onKey(const KeyEvent& e);
   void tick();
@@ -61,6 +64,7 @@ class Ui {
  private:
   Panel* panel_ = nullptr;
   Link* link_ = nullptr;
+  Link* other_ = nullptr;
   Keys* keys_ = nullptr;
   std::vector<Node> nodes_;
   bool ready_ = false, dirty_ = true, editing_ = false, shot_ = false;

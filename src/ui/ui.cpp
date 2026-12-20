@@ -13,8 +13,14 @@ const int FULL_AFTER = 30;            // partial updates before a full refresh i
 const uint32_t FULL_IDLE_MS = 4000;   // and only once the user has been still this long
 static const GFXfont* const FONTS[] = {&FreeSans9pt7b, &FreeSansBold12pt7b, &FreeSansBold18pt7b, &FreeSansBold24pt7b};
 
-void Ui::begin(Panel& panel, Link& link, Keys& keys) {
-  panel_ = &panel; link_ = &link; keys_ = &keys;
+void Ui::begin(Panel& panel, Link& link, Keys& keys, Link* second) {
+  panel_ = &panel; link_ = &link; keys_ = &keys; other_ = second;
+}
+
+void Ui::heardOn(Link& link) {
+  if (&link == link_) return;
+  other_ = link_;
+  link_ = &link;
 }
 
 int Ui::find(int id) const {
@@ -285,6 +291,7 @@ void Ui::tick() {
     JsonDocument d;
     d["t"] = "hello"; d["w"] = W; d["h"] = H;
     sendJson(link_, d);
+    if (other_) sendJson(other_, d);   // whichever link has a host on it
   }
   bool full = !dirty_ && panel_->partials() >= FULL_AFTER && now - lastActivity_ > FULL_IDLE_MS;
   if (dirty_ || full) {
