@@ -70,6 +70,7 @@ void Ui::onMessage(const uint8_t* data, int len) {
   } else if (!strcmp(t, "v")) {
     int i = find(d["id"] | -1);
     if (i < 0) return;
+    if (d["max"].is<int>()) set(nodes_[i].max, max(0, d["max"].as<int>()));
     if (d["v"].is<int>()) set(nodes_[i].value, d["v"].as<int>());
     if (d["x"].is<const char*>()) set(nodes_[i].text, String(d["x"].as<const char*>()));
     if (d["n"].is<const char*>()) set(nodes_[i].name, String(d["n"].as<const char*>()));
