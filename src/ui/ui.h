@@ -8,6 +8,9 @@
 //   "t" text: a line the host sets.              "a" action: a thing to trigger.
 //   "l" list: items the host supplies, one of which can be picked. Picking one goes back to the
 //       list's parent, or with "stay":1 the list stays open (a file browser, say).
+//   "g" grid: its value children drawn as cells, "cols" to a row (3 if not given), each with its
+//       name, text and a bar. The grid's own value is the selected cell (counted from 0): the dial
+//       turns that cell's value, the press selects the next cell (and says so, as a "v" of the grid).
 //
 // Host to terminal:
 //   {"t":"reset"}                                   forget every node
@@ -35,6 +38,8 @@
 //   {"t":"open","id":5}                             a menu, list or page was opened
 //   {"t":"key","k":"up","r":0}                      a key event (r: repeat count)
 //   {"t":"drawn","ms":470,"full":0,"n":3}           the panel was updated
+//   {"t":"at","id":7}                               the cursor is on that node (in a menu: as it moves,
+//                                                   and when the menu opens)
 #pragma once
 #include <Arduino.h>
 #include <vector>
@@ -50,6 +55,7 @@ struct Node {
   String name, text;
   int max = 1, value = 0;
   int px = 0, py = 0, font = 1;   // on a page
+  int cols = 3;                   // of a grid
   int dial = -1, ok = -1;         // of a page
   std::vector<String> items;      // of a list
   int sel = -1;
@@ -88,6 +94,9 @@ class Ui {
   void render();
   void renderMenu(Node& n);
   void renderPage(Node& n);
+  void renderGrid(Node& n);
+  void renderTitle(Node& n);
+  void sayCursor();
   void row(int i, const String& name, const String& value, int bar, bool cursor, bool inverted);
   void sendShot();
 };

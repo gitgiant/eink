@@ -56,6 +56,7 @@ void Ui::onMessage(const uint8_t* data, int len) {
     n.px = d["px"] | 0; n.py = d["py"] | 0; n.font = constrain(d["f"] | 1, 0, 3);
     n.dial = d["dial"] | -1; n.ok = d["ok"] | -1;
     n.stay = (d["stay"] | 0) != 0;
+    n.cols = max(1, d["cols"] | 3);
     int parent = d["p"].is<int>() ? find(d["p"]) : -1;
     n.parent = parent;
     nodes_.push_back(n);
@@ -124,6 +125,17 @@ void Ui::open(int index) {
   JsonDocument d;
   d["t"] = "open"; d["id"] = n.id;
   sendJson(link_, d);
+  sayCursor();
+}
+
+// Where the cursor is, for a host that acts on "this one" (a menu's row).
+void Ui::sayCursor() {
+  if (cur_ < 0) return;
+  Node& n = nodes_[cur_];
+  if (n.kind != 'm' || n.cursor >= (int)n.kids.size()) return;
+  JsonDocument d;
+  d["t"] = "at"; d["id"] = nodes_[n.kids[n.cursor]].id;
+  sendJson(link_, d);
 }
 
 // Turns a value by one click, or by more the longer the dial is held.
@@ -139,7 +151,7 @@ void Ui::change(Node& n, int by, int repeat) {
 
 void Ui::activate(int index) {
   Node& n = nodes_[index];
-  if (n.kind == 'm' || n.kind == 'p' || n.kind == 'l') open(index);
+  if (n.kind == 'm' || n.kind == 'p' || n.kind == 'l' || n.kind == 'g') open(index);
   else if (n.kind == 'v') editing_ = true;
   else if (n.kind == 'a') {
     JsonDocument d;
@@ -156,7 +168,22 @@ void Ui::onKey(const KeyEvent& e) {
   if (!ready_ || cur_ < 0) return;
   dirty_ = true;
   Node& n = nodes_[cur_];
-  if (e.key == KEY_MENU) { open(n.kind == 'p' ? menu_ : home_ >= 0 ? home_ : menu_); return; }
+  if (e.key == KEY_MENU) { open(n.kind == 'p' || n.kind == 'g' ? menu_ : home_ >= 0 ? home_ : menu_); return; }
+
+  if (n.kind == 'g') {
+    const int count = n.kids.size();
+    if (!count) { if (e.key == KEY_BACK) open(n.parent >= 0 ? n.parent : home_); return; }
+    const int sel = constrain(n.value, 0, count - 1);
+    if (e.key == KEY_UP) change(nodes_[n.kids[sel]], 1, e.repeat);
+    else if (e.key == KEY_DOWN) change(nodes_[n.kids[sel]], -1, e.repeat);
+    else if (e.key == KEY_OK) {
+      n.value = (sel + 1) % count;
+      JsonDocument v;
+      v["t"] = "v"; v["id"] = n.id; v["v"] = n.value;
+      sendJson(link_, v);
+    } else if (e.key == KEY_BACK) open(n.parent >= 0 ? n.parent : home_ >= 0 ? home_ : menu_);
+    return;
+  }
 
   if (n.kind == 'p') {
     int dial = find(n.dial), ok = find(n.ok);
@@ -174,6 +201,7 @@ void Ui::onKey(const KeyEvent& e) {
     else editing_ = false;   // press or Back: done
     return;
   }
+  const int was = n.cursor;
   if (e.key == KEY_UP && n.cursor > 0) n.cursor--;
   else if (e.key == KEY_DOWN && n.cursor < count - 1) n.cursor++;
   else if (e.key == KEY_BACK) open(n.parent >= 0 ? n.parent : home_ >= 0 ? home_ : cur_);
@@ -188,6 +216,7 @@ void Ui::onKey(const KeyEvent& e) {
   }
   if (n.cursor < n.top) n.top = n.cursor;
   if (n.cursor >= n.top + ROWS) n.top = n.cursor - ROWS + 1;
+  if (n.cursor != was && &n == &nodes_[cur_]) sayCursor();
 }
 
 // ---- drawing ----
@@ -219,7 +248,7 @@ void Ui::row(int i, const String& name, const String& value, int bar, bool curso
   }
 }
 
-void Ui::renderMenu(Node& n) {
+void Ui::renderTitle(Node& n) {
   GFXcanvas1& c = panel_->canvas;
   c.fillRect(0, 0, W, BAR_H, BLACK);
   c.setTextColor(WHITE);
@@ -232,7 +261,11 @@ void Ui::renderMenu(Node& n) {
   c.setFont(&FreeSans12pt7b);
   c.setCursor(W - 12 - textWidth(c, bar_), 24);
   c.print(bar_);
+}
 
+void Ui::renderMenu(Node& n) {
+  GFXcanvas1& c = panel_->canvas;
+  renderTitle(n);
   int count = n.kind == 'l' ? n.items.size() : n.kids.size();
   for (int i = 0; i < ROWS && n.top + i < count; i++) {
     int k = n.top + i;
@@ -241,7 +274,7 @@ void Ui::renderMenu(Node& n) {
     Node& kid = nodes_[n.kids[k]];
     String value = kid.text;
     int bar = -1;
-    if (kid.kind == 'm' || kid.kind == 'p') value = ">";
+    if (kid.kind == 'm' || kid.kind == 'p' || kid.kind == 'g') value = ">";
     else if (kid.kind == 'l') value = kid.sel >= 0 && kid.sel < (int)kid.items.size() ? kid.items[kid.sel] : String(">");
     else if (kid.kind == 'v' && kid.max > 1) bar = 1000L * kid.value / kid.max;
     row(i, kid.name, value, bar, cursor, cursor && editing_);
@@ -252,6 +285,35 @@ void Ui::renderMenu(Node& n) {
     c.fillRect(W - 8, ty, 7, th, BLACK);
   }
   if (!count) { c.setTextColor(BLACK); c.setCursor(18, BAR_H + 24); c.print("(empty)"); }
+}
+
+// Cells of name, text and bar; the selected one inverted.
+void Ui::renderGrid(Node& n) {
+  GFXcanvas1& c = panel_->canvas;
+  renderTitle(n);
+  const int count = n.kids.size(), cols = n.cols, rows = max(1, (count + cols - 1) / cols);
+  const int cw = W / cols, ch = (H - BAR_H) / rows;
+  for (int k = 0; k < count; k++) {
+    Node& kid = nodes_[n.kids[k]];
+    const int x = (k % cols) * cw, y = BAR_H + (k / cols) * ch;
+    const bool sel = k == n.value;
+    const uint16_t ink = sel ? WHITE : BLACK;
+    if (sel) c.fillRect(x + 2, y + 2, cw - 4, ch - 4, BLACK);
+    else c.drawRect(x + 2, y + 2, cw - 4, ch - 4, BLACK);
+    c.setTextColor(ink);
+    c.setFont(&FreeSans9pt7b);
+    c.setCursor(x + 10, y + 20);
+    c.print(kid.name);
+    c.setFont(&FreeSansBold12pt7b);
+    c.setCursor(x + 10, y + ch - 24);
+    c.print(kid.text);
+    if (kid.kind == 'v' && kid.max > 0) {
+      const int bx = x + 10, bw = cw - 20, by = y + ch - 16, bh = 7;
+      c.drawRect(bx, by, bw, bh, ink);
+      c.fillRect(bx, by, (long)bw * constrain(kid.value, 0, kid.max) / kid.max, bh, ink);
+    }
+  }
+  if (!count) { c.setTextColor(BLACK); c.setFont(&FreeSansBold12pt7b); c.setCursor(18, BAR_H + 24); c.print("(empty)"); }
 }
 
 void Ui::renderPage(Node& n) {
@@ -279,7 +341,9 @@ void Ui::render() {
     return;
   }
   Node& n = nodes_[cur_];
-  if (n.kind == 'p') renderPage(n); else renderMenu(n);
+  if (n.kind == 'p') renderPage(n);
+  else if (n.kind == 'g') renderGrid(n);
+  else renderMenu(n);
 }
 
 void Ui::sendShot() {
