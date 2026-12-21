@@ -248,7 +248,7 @@ def card(port, cmd, *args):
         print(f"{total / 1024:.0f} MB, {used / 1024:.0f} MB used")
     elif cmd == "ls":
         for name, folder, size in sorted(c.ls(args[0] if args else "/"), key=lambda e: (not e[1], e[0].lower())):
-            print(f"{name}/" if folder else f"{name}  {size}")
+            print(f"{name}/" if folder else name)
     elif cmd == "get":
         data = c.get(args[0])
         open(args[1], "wb").write(data)

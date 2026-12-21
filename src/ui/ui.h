@@ -19,7 +19,10 @@
 //   {"t":"v","id":7,"v":121,"x":"1.3 kHz"}          a value (and its text) changed; "x" alone for a text;
 //                                                   "n" renames the node (a menu's or list's title)
 //   {"t":"vs","s":[[7,121,"1.3 kHz"],...]}          the same for many
-//   {"t":"l","id":9,"i":["A","B"],"sel":0}          a list's items; "cur":0 puts the cursor on one
+//   {"t":"l","id":9,"i":["A","B"],"sel":0}          a list's items; "cur":0 puts the cursor on one;
+//                                                   "add":1 adds them to those it has, "more":1
+//                                                   says another part follows (a long list comes
+//                                                   in several messages)
 //   {"t":"go","id":9}                               open a node (its parent is where Back goes)
 //   {"t":"bar","x":"Ch 3  120 bpm"}                 the text at the right of the title bar
 //   {"t":"key","k":"up"}                            press a key (up, down, ok, menu, back)

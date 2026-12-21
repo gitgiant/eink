@@ -13,7 +13,7 @@ shows them and sends back what the dial and buttons do. It knows nothing about a
 - `tools/eink_host.py`: the host's end of the link for a computer: a demo menu, key presses and
   screenshots (`python tools/eink_host.py PORT demo`), and the card
   (`python tools/eink_host.py PORT card ls /`, `card put FILE PATH`, `card get PATH FILE`).
-  Over USB the card moves about 18 KB/s.
+  Over USB the card moves about 18 KB/s: copy a sample library in a card reader instead.
 
 Needs the `GxEPD2` and `ArduinoJson` libraries and the `esp32:esp32` core.
 

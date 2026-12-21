@@ -83,10 +83,12 @@ void Ui::onMessage(const uint8_t* data, int len) {
     int i = find(d["id"] | -1);
     if (i < 0) return;
     Node& n = nodes_[i];
-    n.items.clear();
+    const bool add = (d["add"] | 0) != 0;
+    if (!add) n.items.clear();
     for (JsonVariant item : d["i"].as<JsonArray>()) n.items.push_back(item.as<const char*>());
-    n.sel = d["sel"] | -1;
+    if (!add || d["sel"].is<int>()) n.sel = d["sel"] | -1;
     if (d["cur"].is<int>()) n.cursor = d["cur"];
+    if ((d["more"] | 0) != 0) return;   // the cursor is kept in range once the last part is in
     if (n.cursor < 0 || n.cursor >= (int)n.items.size()) n.cursor = 0;
     if (n.cursor < n.top || n.top >= (int)n.items.size()) n.top = n.cursor;
     if (n.cursor >= n.top + ROWS) n.top = n.cursor - ROWS + 1;

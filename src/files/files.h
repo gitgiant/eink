@@ -8,9 +8,13 @@
 //
 //   'I' info                                  -> u32 card size in KB, u32 used KB
 //   'L' list: u16 from, path                  -> u16 from, u8 more, then entries: u8 flags (1: a
-//                                                folder), u32 size, u8 name length, the name. As many
+//                                                folder), u32 size (always 0: finding a file's size
+//                                                costs a search of its folder, and a folder of 500
+//                                                took 100 s that way; read gives it), u8 name
+//                                                length, the name. As many
 //                                                as fit in a frame, from the `from`th on; `more` 1:
-//                                                ask again from where this one stopped.
+//                                                ask again from where this one stopped (the folder
+//                                                is kept open, so that goes on where it was).
 //   'R' read: u32 offset, u16 count, path     -> u32 file size, u32 offset, the data (up to count,
 //                                                at most READ_MAX; none at the end of the file)
 //   'W' write: u32 offset, u8 mode, path, data -> u32 the offset after it. Mode 0: into the file at
@@ -46,11 +50,17 @@ class Files {
   bool mounted_ = false;
   File open_;
   String openPath_;
+  File dir_;                // a folder being listed in parts, and the entry it is at
+  String dirPath_;
+  int dirAt_ = 0;
+  String held_;             // an entry read but not yet sent (it did not fit)
+  bool heldDir_ = false;
   char openMode_ = 0;
   uint32_t lastUse_ = 0;
 
   bool mount();
   void close();
+  void closeDir();
   File& keep(const String& path, char mode);
 };
 

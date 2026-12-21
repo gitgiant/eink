@@ -71,8 +71,15 @@ File& Files::keep(const String& path, char mode) {
   return open_;
 }
 
+void Files::closeDir() {
+  held_ = "";
+  if (dir_) dir_.close();
+  dirPath_ = "";
+  dirAt_ = 0;
+}
+
 void Files::tick() {
-  if (open_ && millis() - lastUse_ > CLOSE_AFTER_MS) close();
+  if (millis() - lastUse_ > CLOSE_AFTER_MS) { if (open_) close(); if (dir_) closeDir(); }
 }
 
 void Files::onMessage(Link& link, const uint8_t* data, int len) {
@@ -97,23 +104,36 @@ void Files::onMessage(Link& link, const uint8_t* data, int len) {
       const String path = in.path();
       if (!in.ok) { status = FS_BAD; break; }
       close();
-      File dir = SD.open(path);
-      if (!dir || !dir.isDirectory()) { status = FS_NOT_FOUND; break; }
+      // Going on from the last part: the folder is still open where it stopped. Otherwise from
+      // its start, skipping `from` entries.
+      if (!dir_ || dirPath_ != path || dirAt_ != from) {
+        closeDir();
+        dir_ = SD.open(path);
+        if (!dir_ || !dir_.isDirectory()) { closeDir(); status = FS_NOT_FOUND; break; }
+        dirPath_ = path;
+        bool isDir;
+        while (dirAt_ < from && dir_.getNextFileName(&isDir).length()) dirAt_++;
+      }
       out.u16(from);
       const int moreAt = out.n;
       out.u8(0);
-      int i = 0;
-      for (File f = dir.openNextFile(); f; f = dir.openNextFile(), i++) {
-        if (i < from) continue;
-        const char* name = f.name();
+      for (;;) {
+        // Names only: opening each entry (openNextFile) searches the folder for it again.
+        bool isDir = heldDir_;
+        String full = held_.length() ? held_ : dir_.getNextFileName(&isDir);
+        held_ = "";
+        if (!full.length()) break;
+        const char* name = full.c_str() + full.lastIndexOf('/') + 1;
         const int nameLen = min((int)strlen(name), 255);
-        if (out.n + 6 + nameLen > FRAME_MAX) { out.b[moreAt] = 1; break; }
-        out.u8(f.isDirectory() ? 1 : 0);
-        out.u32(f.isDirectory() ? 0 : f.size());
+        if (out.n + 6 + nameLen > FRAME_MAX) { out.b[moreAt] = 1; held_ = full; heldDir_ = isDir; break; }
+        out.u8(isDir ? 1 : 0);
+        out.u32(0);
         out.u8(nameLen);
         memcpy(out.b + out.n, name, nameLen);
         out.n += nameLen;
+        dirAt_++;
       }
+      if (!out.b[moreAt]) closeDir();
       break;
     }
     case 'R': {
@@ -161,6 +181,7 @@ void Files::onMessage(Link& link, const uint8_t* data, int len) {
       const String path = in.path();
       if (!in.ok) { status = FS_BAD; break; }
       close();
+      closeDir();
       File f = SD.open(path);
       if (!f) { status = FS_NOT_FOUND; break; }
       const bool dir = f.isDirectory();
@@ -172,6 +193,7 @@ void Files::onMessage(Link& link, const uint8_t* data, int len) {
       const String from = in.path(), to = in.path();
       if (!in.ok) { status = FS_BAD; break; }
       close();
+      closeDir();
       if (!SD.exists(from)) status = FS_NOT_FOUND;
       else if (SD.exists(to)) status = FS_EXISTS;
       else if (!SD.rename(from, to)) status = FS_IO;
@@ -185,7 +207,7 @@ void Files::onMessage(Link& link, const uint8_t* data, int len) {
     out.b[2] = status;
     // A card taken out or changed shows up as a failed read or write, or a missing file: mount
     // again next time.
-    if (status == FS_IO || status == FS_NOT_FOUND) { close(); mounted_ = false; }
+    if (status == FS_IO || status == FS_NOT_FOUND) { close(); closeDir(); mounted_ = false; }
   }
   link.send(CH_FILES, out.b, out.n);
 }
