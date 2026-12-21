@@ -120,13 +120,21 @@ void Ui::onMessage(const uint8_t* data, int len) {
 void Ui::open(int index) {
   if (index < 0) return;
   cur_ = index;
-  editing_ = false;
+  setEditing(false);
   Node& n = nodes_[cur_];
   if (n.kind == 'l' && n.sel >= 0) n.cursor = n.sel;
   JsonDocument d;
   d["t"] = "open"; d["id"] = n.id;
   sendJson(link_, d);
   sayCursor();
+}
+
+void Ui::setEditing(bool on) {
+  if (on == editing_) return;
+  editing_ = on;
+  JsonDocument d;
+  d["t"] = "edit"; d["on"] = on ? 1 : 0;
+  sendJson(link_, d);
 }
 
 // Where the cursor is, for a host that acts on "this one" (a menu's row).
@@ -153,7 +161,7 @@ void Ui::change(Node& n, int by, int repeat) {
 void Ui::activate(int index) {
   Node& n = nodes_[index];
   if (n.kind == 'm' || n.kind == 'p' || n.kind == 'l' || n.kind == 'g') open(index);
-  else if (n.kind == 'v') editing_ = true;
+  else if (n.kind == 'v') setEditing(true);
   else if (n.kind == 'a') {
     JsonDocument d;
     d["t"] = "a"; d["id"] = n.id;
@@ -199,7 +207,7 @@ void Ui::onKey(const KeyEvent& e) {
     Node& v = nodes_[n.kids[n.cursor]];
     if (e.key == KEY_UP) change(v, 1, e.repeat);
     else if (e.key == KEY_DOWN) change(v, -1, e.repeat);
-    else editing_ = false;   // press or Back: done
+    else setEditing(false);   // press or Back: done
     return;
   }
   const int was = n.cursor;

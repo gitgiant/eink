@@ -41,6 +41,7 @@
 //   {"t":"drawn","ms":470,"full":0,"n":3}           the panel was updated
 //   {"t":"at","id":7}                               the cursor is on that node (in a menu: as it moves,
 //                                                   and when the menu opens)
+//   {"t":"edit","on":1}                             a menu's value is being turned (1) or not (0)
 #pragma once
 #include <Arduino.h>
 #include <vector>
@@ -98,6 +99,7 @@ class Ui {
   void renderGrid(Node& n);
   void renderTitle(Node& n);
   void sayCursor();
+  void setEditing(bool on);
   void row(int i, const String& name, const String& value, int bar, bool cursor, bool inverted);
   void sendShot();
 };
