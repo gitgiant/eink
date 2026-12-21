@@ -55,6 +55,7 @@ void Ui::onMessage(const uint8_t* data, int len) {
     n.value = d["v"] | 0;
     n.px = d["px"] | 0; n.py = d["py"] | 0; n.font = constrain(d["f"] | 1, 0, 3);
     n.dial = d["dial"] | -1; n.ok = d["ok"] | -1;
+    n.stay = (d["stay"] | 0) != 0;
     int parent = d["p"].is<int>() ? find(d["p"]) : -1;
     n.parent = parent;
     nodes_.push_back(n);
@@ -70,6 +71,7 @@ void Ui::onMessage(const uint8_t* data, int len) {
     if (i < 0) return;
     if (d["v"].is<int>()) set(nodes_[i].value, d["v"].as<int>());
     if (d["x"].is<const char*>()) set(nodes_[i].text, String(d["x"].as<const char*>()));
+    if (d["n"].is<const char*>()) set(nodes_[i].name, String(d["n"].as<const char*>()));
   } else if (!strcmp(t, "vs")) {
     for (JsonArray one : d["s"].as<JsonArray>()) {
       int i = find(one[0] | -1);
@@ -84,7 +86,15 @@ void Ui::onMessage(const uint8_t* data, int len) {
     n.items.clear();
     for (JsonVariant item : d["i"].as<JsonArray>()) n.items.push_back(item.as<const char*>());
     n.sel = d["sel"] | -1;
-    if (n.cursor >= (int)n.items.size()) n.cursor = n.top = 0;
+    if (d["cur"].is<int>()) n.cursor = d["cur"];
+    if (n.cursor < 0 || n.cursor >= (int)n.items.size()) n.cursor = 0;
+    if (n.cursor < n.top || n.top >= (int)n.items.size()) n.top = n.cursor;
+    if (n.cursor >= n.top + ROWS) n.top = n.cursor - ROWS + 1;
+    dirty_ = true;
+  } else if (!strcmp(t, "go")) {
+    int i = find(d["id"] | -1);
+    if (i < 0 || !ready_) return;
+    open(i);
     dirty_ = true;
   } else if (!strcmp(t, "page")) {
     int i = find(d["id"] | -1);
@@ -167,11 +177,11 @@ void Ui::onKey(const KeyEvent& e) {
   else if (e.key == KEY_BACK) open(n.parent >= 0 ? n.parent : home_ >= 0 ? home_ : cur_);
   else if (e.key == KEY_OK && n.cursor < count) {
     if (n.kind == 'l') {
-      n.sel = n.cursor;
+      if (!n.stay) n.sel = n.cursor;   // a browser's pick is not a setting
       JsonDocument p;
       p["t"] = "p"; p["id"] = n.id; p["i"] = n.cursor;
       sendJson(link_, p);
-      if (n.parent >= 0) open(n.parent);
+      if (!n.stay && n.parent >= 0) open(n.parent);
     } else activate(n.kids[n.cursor]);
   }
   if (n.cursor < n.top) n.top = n.cursor;

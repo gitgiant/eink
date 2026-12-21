@@ -1,7 +1,7 @@
 // The terminal: shows whatever menus a host describes over a serial link and reports what the
 // dial and buttons do. See src/ui/ui.h for the messages. Two links: the USB port (230400 baud),
 // and a cable at the header (PIN_HOST_TX, PIN_HOST_RX, 921600 baud). It talks on the one a host
-// answers on.
+// answers on. The SD card is a file service for the host on channel 1 (src/files/files.h).
 #include <eink.h>
 #include <driver/gpio.h>
 
@@ -11,14 +11,17 @@ Panel panel;
 Keys keys;
 Link usb, cable;
 Ui ui;
+Files files;
 
 void onUsb(uint8_t channel, const uint8_t* data, int len) {
+  if (channel == CH_FILES) { files.onMessage(usb, data, len); return; }
   if (channel != CH_UI) return;
   ui.heardOn(usb);
   ui.onMessage(data, len);
 }
 
 void onCable(uint8_t channel, const uint8_t* data, int len) {
+  if (channel == CH_FILES) { files.onMessage(cable, data, len); return; }
   if (channel != CH_UI) return;
   ui.heardOn(cable);
   ui.onMessage(data, len);
@@ -40,6 +43,7 @@ void setup() {
   Serial1.begin(HOST_BAUD, SERIAL_8N1, PIN_HOST_RX, PIN_HOST_TX);
   gpio_pullup_en((gpio_num_t)PIN_HOST_RX);   // quiet with no cable in
   keys.begin();
+  files.begin();
   usb.begin(Serial, onUsb);
   cable.begin(Serial1, onCable);
   ui.begin(panel, usb, keys, &cable);
@@ -49,5 +53,6 @@ void setup() {
 void loop() {
   pump();
   ui.tick();
+  files.tick();
   delay(2);
 }

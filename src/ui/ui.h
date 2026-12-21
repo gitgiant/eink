@@ -6,7 +6,8 @@
 //   "m" menu: a list of its children.            "p" page: its children drawn where they say.
 //   "v" value: a whole number 0..max, with a text the host supplies ("440 Hz").
 //   "t" text: a line the host sets.              "a" action: a thing to trigger.
-//   "l" list: items the host supplies, one of which can be picked.
+//   "l" list: items the host supplies, one of which can be picked. Picking one goes back to the
+//       list's parent, or with "stay":1 the list stays open (a file browser, say).
 //
 // Host to terminal:
 //   {"t":"reset"}                                   forget every node
@@ -15,9 +16,11 @@
 //   {"t":"page","id":1,"dial":11,"ok":12}           on that page the dial turns value 11 and the
 //                                                   press triggers node 12
 //   {"t":"ready","home":1,"menu":2}                 the tree is complete: show `home`
-//   {"t":"v","id":7,"v":121,"x":"1.3 kHz"}          a value (and its text) changed; "x" alone for a text
+//   {"t":"v","id":7,"v":121,"x":"1.3 kHz"}          a value (and its text) changed; "x" alone for a text;
+//                                                   "n" renames the node (a menu's or list's title)
 //   {"t":"vs","s":[[7,121,"1.3 kHz"],...]}          the same for many
-//   {"t":"l","id":9,"i":["A","B"],"sel":0}          a list's items
+//   {"t":"l","id":9,"i":["A","B"],"sel":0}          a list's items; "cur":0 puts the cursor on one
+//   {"t":"go","id":9}                               open a node (its parent is where Back goes)
 //   {"t":"bar","x":"Ch 3  120 bpm"}                 the text at the right of the title bar
 //   {"t":"key","k":"up"}                            press a key (up, down, ok, menu, back)
 //   {"t":"shot"}                                    send what is on the panel (channel 254, then shot_end)
@@ -47,6 +50,7 @@ struct Node {
   int dial = -1, ok = -1;         // of a page
   std::vector<String> items;      // of a list
   int sel = -1;
+  bool stay = false;              // a list that stays open when an item is picked
   int cursor = 0, top = 0;        // where the user is in a menu or list
   std::vector<int> kids;          // indexes into the node table
 };

@@ -5,6 +5,8 @@ screenshots while a host program runs.
     python eink_host.py PORT demo          # a demo menu, to try the terminal with no other host
     python eink_host.py key up|down|ok|menu|back     # to a running host program
     python eink_host.py shot FILE.png
+    python eink_host.py PORT card info|ls DIR|get PATH FILE|put FILE PATH|mkdir PATH|rm PATH|mv FROM TO
+                                           # the SD card, with no host program holding the port
 
 Needs pyserial. The messages are described in src/ui/ui.h.
 """
@@ -15,7 +17,7 @@ import sys
 import time
 import zlib
 
-CH_UI, CH_SHOT = 0, 254
+CH_UI, CH_FILES, CH_SHOT = 0, 1, 254
 CONTROL_PORT = 47815
 W, H = 792, 272
 
@@ -99,9 +101,10 @@ class Host:
     """Runs a Term inside asyncio: calls on_message(dict) for each JSON message, and serves the
     control port (key presses and screenshots from another shell)."""
 
-    def __init__(self, port, on_message):
+    def __init__(self, port, on_message, on_frame=None):
         self.term = Term(port)
         self.on_message = on_message
+        self.on_frame = on_frame     # the frames of other channels (the SD card's replies)
         self.shot_waiters = []
         self.log = []          # the last messages from the terminal, for "log"
 
@@ -123,12 +126,15 @@ class Host:
                         self.log = (self.log + [m])[-200:]
                         if m.get("t") == "shot_end":
                             for f in self.shot_waiters:
-                                f.set_result(bytes(self.term.shot))
+                                if not f.done():   # one that timed out is cancelled
+                                    f.set_result(bytes(self.term.shot))
                             self.shot_waiters = []
                         else:
                             r = self.on_message(m)
                             if asyncio.iscoroutine(r):
                                 await r
+                    elif self.on_frame:
+                        self.on_frame(channel, payload)
                 await asyncio.sleep(0.004)
 
     async def control(self, reader, writer):
@@ -163,6 +169,101 @@ def control(*words):
         print(s.makefile().read().strip())
 
 
+STATUS = {1: "no card", 2: "not found", 3: "already there", 4: "card error", 5: "bad request"}
+
+
+class Card:
+    """The terminal's SD card (src/files/files.h), straight over its port."""
+
+    def __init__(self, port):
+        self.term = Term(port)
+        self.tag = 0
+        time.sleep(0.2)
+        self.term.poll()
+
+    def ask(self, op, body=b""):
+        self.tag = (self.tag + 1) & 255
+        self.term.send(CH_FILES, bytes([ord(op), self.tag]) + body)
+        end = time.time() + 5
+        while time.time() < end:
+            for channel, p in self.term.poll():
+                if channel == CH_FILES and len(p) >= 3 and p[0] == ord(op) | 0x80 and p[1] == self.tag:
+                    if p[2]:
+                        raise IOError(STATUS.get(p[2], f"status {p[2]}"))
+                    return p[3:]
+            time.sleep(0.002)
+        raise TimeoutError("the terminal did not answer")
+
+    @staticmethod
+    def path(p):
+        b = p.encode()
+        return bytes([len(b)]) + b
+
+    def info(self):
+        total, used = struct.unpack("<II", self.ask("I"))
+        return total, used
+
+    def ls(self, d):
+        out, start = [], 0
+        while True:
+            r = self.ask("L", struct.pack("<H", start) + self.path(d))
+            more, at = r[2], 3
+            while at < len(r):
+                flags, size, n = r[at], struct.unpack("<I", r[at + 1:at + 5])[0], r[at + 5]
+                out.append((r[at + 6:at + 6 + n].decode(errors="replace"), bool(flags & 1), size))
+                at += 6 + n
+            if not more or len(out) == start:
+                return out
+            start = len(out)
+
+    def get(self, p):
+        data, size = bytearray(), None
+        while size is None or len(data) < size:
+            r = self.ask("R", struct.pack("<IH", len(data), 4000) + self.path(p))
+            size = struct.unpack("<I", r[:4])[0]
+            if len(r) == 8:
+                break
+            data += r[8:]
+        return bytes(data)
+
+    def put(self, p, data):
+        for at in range(0, max(len(data), 1), 3900):
+            self.ask("W", struct.pack("<IB", at, 1 if at == 0 else 0) + self.path(p) + data[at:at + 3900])
+
+    def mkdir(self, p):
+        self.ask("M", self.path(p))
+
+    def rm(self, p):
+        self.ask("D", self.path(p))
+
+    def mv(self, a, b):
+        self.ask("N", self.path(a) + self.path(b))
+
+
+def card(port, cmd, *args):
+    c = Card(port)
+    t = time.time()
+    if cmd == "info":
+        total, used = c.info()
+        print(f"{total / 1024:.0f} MB, {used / 1024:.0f} MB used")
+    elif cmd == "ls":
+        for name, folder, size in sorted(c.ls(args[0] if args else "/"), key=lambda e: (not e[1], e[0].lower())):
+            print(f"{name}/" if folder else f"{name}  {size}")
+    elif cmd == "get":
+        data = c.get(args[0])
+        open(args[1], "wb").write(data)
+        print(f"{len(data)} bytes in {time.time() - t:.1f} s")
+    elif cmd == "put":
+        data = open(args[0], "rb").read()
+        c.put(args[1], data)
+        print(f"{len(data)} bytes in {time.time() - t:.1f} s")
+    elif cmd in ("mkdir", "rm", "mv"):
+        getattr(c, cmd)(*args)
+        print("ok")
+    else:
+        sys.exit(__doc__)
+
+
 def demo(port):
     """A small menu with no real host behind it."""
     def on_message(m):
@@ -191,6 +292,8 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) >= 2 and a[1] == "demo":
         demo(a[0])
+    elif len(a) >= 3 and a[1] == "card":
+        card(a[0], *a[2:])
     elif a:
         control(*a)
     else:

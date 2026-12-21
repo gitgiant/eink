@@ -10,4 +10,8 @@ const int PIN_KEY_MENU = 2, PIN_KEY_BACK = 1, PIN_KEY_UP = 6, PIN_KEY_DOWN = 4, 
 // GPIO 3, 9, 15, 17, 19, 21 and 38, 20, 18, 16, 14, 8, with four GND and four 3V3 pins.
 const int PIN_HOST_TX = 17, PIN_HOST_RX = 18;
 const uint32_t HOST_BAUD = 921600;
+// The microSD slot, on its own SPI bus (pins from Elecrow's factory code). PIN_SD_POWER high
+// powers the card: with it low no card answers (found on the board; Elecrow's code has it
+// commented out).
+const int PIN_SD_SCK = 39, PIN_SD_MISO = 13, PIN_SD_MOSI = 40, PIN_SD_CS = 10, PIN_SD_POWER = 42;
 }
