@@ -16,6 +16,9 @@
 //   {"t":"reset"}                                   forget every node
 //   {"t":"n","id":7,"p":2,"k":"v","n":"Cutoff","max":200,"v":120,"x":"1.2 kHz"}   add a node
 //        on a page's child: "px","py" where, "f" font 0..3.
+//        "keys":1: the node's text (or a list's items) explains buttons. [x] is drawn as a key cap
+//        with x on it, and what follows a | starts at a second column.
+//        Any text may hold the symbols ○ △ □ ✕ (as on some key caps).
 //   {"t":"page","id":1,"dial":11,"ok":12}           on that page the dial turns value 11 and the
 //                                                   press triggers node 12
 //   {"t":"ready","home":1,"menu":2}                 the tree is complete: show `home`
@@ -29,6 +32,10 @@
 //                                                   in several messages)
 //   {"t":"go","id":9}                               open a node (its parent is where Back goes)
 //   {"t":"bar","x":"Ch 3  120 bpm"}                 the text at the right of the title bar
+//   {"t":"hint","k":"m","x":"[Enter] choose"}       a line at the foot of the screen, written as with "keys",
+//                                                   while a menu ("m"), list ("l") or grid ("g") is open, or
+//                                                   a menu's value is being turned ("e"). Without one the
+//                                                   rows use that space.
 //   {"t":"key","k":"up"}                            press a key (up, down, ok, menu, back)
 //   {"t":"shot"}                                    send what is on the panel (channel 254, then shot_end)
 // Terminal to host:
@@ -61,6 +68,7 @@ struct Node {
   int dial = -1, ok = -1;         // of a page
   std::vector<String> items;      // of a list
   int sel = -1;
+  bool keys = false;              // its text explains buttons: [x] is a key cap
   bool stay = false;              // a list that stays open when an item is picked
   int cursor = 0, top = 0;        // where the user is in a menu or list
   std::vector<int> kids;          // indexes into the node table
@@ -85,6 +93,7 @@ class Ui {
   bool ready_ = false, dirty_ = true, editing_ = false, shot_ = false;
   int cur_ = -1, home_ = -1, menu_ = -1;   // node indexes
   String bar_;
+  String hints_[4];                        // for HINTS in ui.cpp
   uint32_t lastActivity_ = 0, lastHello_ = 0;
 
   int find(int id) const;
@@ -93,6 +102,9 @@ class Ui {
   void open(int index);
   void change(Node& n, int by, int repeat);
   void activate(int index);
+  const String& hint() const;              // for what is open now, "" for none
+  int rows(const Node& n) const;           // how many of its rows fit
+  void keepInView(Node& n);
   void render();
   void renderMenu(Node& n);
   void renderPage(Node& n);
@@ -100,7 +112,7 @@ class Ui {
   void renderTitle(Node& n);
   void sayCursor();
   void setEditing(bool on);
-  void row(int i, const String& name, const String& value, int bar, bool cursor, bool inverted);
+  void row(int i, const String& name, const String& value, int bar, bool cursor, bool inverted, bool keys = false);
   void sendShot();
 };
 

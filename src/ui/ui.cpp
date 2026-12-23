@@ -8,7 +8,8 @@
 
 namespace eink {
 
-const int BAR_H = 34, ROW_H = 34, ROWS = (H - BAR_H) / ROW_H;
+const int BAR_H = 34, ROW_H = 34, HINT_H = ROW_H;
+const char HINTS[] = "mlge";           // what is open: a menu, a list, a grid, a value being turned
 const int FULL_AFTER = 30;            // partial updates before a full refresh is due
 const uint32_t FULL_IDLE_MS = 4000;   // and only once the user has been still this long
 static const GFXfont* const FONTS[] = {&FreeSans9pt7b, &FreeSansBold12pt7b, &FreeSansBold18pt7b, &FreeSansBold24pt7b};
@@ -42,6 +43,7 @@ void Ui::onMessage(const uint8_t* data, int len) {
   const char* t = d["t"] | "";
   if (!strcmp(t, "reset")) {
     nodes_.clear();
+    for (String& h : hints_) h = "";
     ready_ = editing_ = false;
     cur_ = home_ = menu_ = -1;
     dirty_ = true;
@@ -55,6 +57,7 @@ void Ui::onMessage(const uint8_t* data, int len) {
     n.value = d["v"] | 0;
     n.px = d["px"] | 0; n.py = d["py"] | 0; n.font = constrain(d["f"] | 1, 0, 3);
     n.dial = d["dial"] | -1; n.ok = d["ok"] | -1;
+    n.keys = (d["keys"] | 0) != 0;
     n.stay = (d["stay"] | 0) != 0;
     n.cols = max(1, d["cols"] | 3);
     int parent = d["p"].is<int>() ? find(d["p"]) : -1;
@@ -92,8 +95,8 @@ void Ui::onMessage(const uint8_t* data, int len) {
     if (d["cur"].is<int>()) n.cursor = d["cur"];
     if ((d["more"] | 0) != 0) return;   // the cursor is kept in range once the last part is in
     if (n.cursor < 0 || n.cursor >= (int)n.items.size()) n.cursor = 0;
-    if (n.cursor < n.top || n.top >= (int)n.items.size()) n.top = n.cursor;
-    if (n.cursor >= n.top + ROWS) n.top = n.cursor - ROWS + 1;
+    if (n.top >= (int)n.items.size()) n.top = n.cursor;
+    keepInView(n);
     dirty_ = true;
   } else if (!strcmp(t, "go")) {
     int i = find(d["id"] | -1);
@@ -108,6 +111,10 @@ void Ui::onMessage(const uint8_t* data, int len) {
   } else if (!strcmp(t, "bar")) {
     bar_ = d["x"] | "";
     dirty_ = true;
+  } else if (!strcmp(t, "hint")) {
+    const char* k = d["k"] | "";
+    const char* at = *k ? strchr(HINTS, *k) : nullptr;
+    if (at) set(hints_[at - HINTS], String(d["x"] | ""));
   } else if (!strcmp(t, "key")) {
     keys_->inject(keyByName(d["k"] | ""));
   } else if (!strcmp(t, "shot")) {
@@ -123,6 +130,7 @@ void Ui::open(int index) {
   setEditing(false);
   Node& n = nodes_[cur_];
   if (n.kind == 'l' && n.sel >= 0) n.cursor = n.sel;
+  keepInView(n);
   JsonDocument d;
   d["t"] = "open"; d["id"] = n.id;
   sendJson(link_, d);
@@ -223,9 +231,26 @@ void Ui::onKey(const KeyEvent& e) {
       if (!n.stay && n.parent >= 0) open(n.parent);
     } else activate(n.kids[n.cursor]);
   }
-  if (n.cursor < n.top) n.top = n.cursor;
-  if (n.cursor >= n.top + ROWS) n.top = n.cursor - ROWS + 1;
+  keepInView(n);
   if (n.cursor != was && &n == &nodes_[cur_]) sayCursor();
+}
+
+const String& Ui::hint() const {
+  static const String none;
+  if (cur_ < 0) return none;
+  const char* at = strchr(HINTS, editing_ ? 'e' : nodes_[cur_].kind);
+  return at ? hints_[at - HINTS] : none;
+}
+
+// The same with and without editing, so that the rows stay where they are.
+int Ui::rows(const Node& n) const {
+  const char* at = strchr(HINTS, n.kind);
+  return (H - BAR_H - (at && hints_[at - HINTS].length() ? HINT_H : 0)) / ROW_H;
+}
+
+void Ui::keepInView(Node& n) {
+  if (n.cursor < n.top) n.top = n.cursor;
+  if (n.cursor >= n.top + rows(n)) n.top = n.cursor - rows(n) + 1;
 }
 
 // ---- drawing ----
@@ -236,7 +261,56 @@ static int textWidth(GFXcanvas1& c, const String& s) {
   return w + x;
 }
 
-void Ui::row(int i, const String& name, const String& value, int bar, bool cursor, bool inverted) {
+// The symbols the fonts do not have, `size` high, standing on the baseline y. Returns the width.
+static const char* const SYMBOLS[] = {"○", "△", "□", "✕"};
+static int symbol(GFXcanvas1& c, int which, int x, int y, int size, uint16_t ink) {
+  const int r = size / 2, top = y - size, right = x + size;
+  for (int i = 0; i < 2; i++) {   // two pixels thick
+    if (which == 0) c.drawCircle(x + r, y - r, r - i, ink);
+    else if (which == 1) c.drawTriangle(x + r, top + 2 * i, x + i + i / 2, y - i, right - i - i / 2, y - i, ink);
+    else if (which == 2) c.drawRect(x + i, top + i, size + 1 - 2 * i, size + 1 - 2 * i, ink);
+    else { c.drawLine(x + i, top, right, y - i, ink); c.drawLine(x, top + i, right - i, y, ink);
+           c.drawLine(right - i, top, x, y - i, ink); c.drawLine(right, top + i, x + i, y, ink); }
+  }
+  return size + 1;
+}
+
+// Text that may hold symbols, in the font that is set. `size`: how high they are. Returns where it ends.
+static int printText(GFXcanvas1& c, const String& s, int x, int y, int size, uint16_t ink) {
+  c.setCursor(x, y);
+  for (const char* p = s.c_str(); *p;) {
+    int which = -1;
+    if ((uint8_t)*p >= 0x80)
+      for (int i = 0; i < 4; i++) if (!strncmp(p, SYMBOLS[i], 3)) which = i;
+    if (which < 0) { c.print(*p++); continue; }
+    c.setCursor(c.getCursorX() + 1 + symbol(c, which, c.getCursorX() + 1, y, size, ink) + 2, y);
+    p += 3;
+  }
+  return c.getCursorX();
+}
+
+// Text about buttons: [x] as a key cap, | goes on at x + column.
+static void printKeys(GFXcanvas1& c, const String& s, int x, int y, int column, uint16_t ink) {
+  const int from = x;
+  c.setFont(&FreeSans9pt7b);
+  for (int at = 0, n = s.length(); at < n;) {
+    if (s[at] == '|') { x = max(x + 6, from + column); at++; continue; }
+    const int close = s[at] == '[' ? s.indexOf(']', at) : -1;
+    if (close > 0) {
+      const int end = printText(c, s.substring(at + 1, close), x + 6, y, 11, ink) + 5;
+      c.drawRoundRect(x, y - 17, end - x, 23, 4, ink);
+      x = end + 1;
+      at = close + 1;
+      continue;
+    }
+    int next = at + 1;
+    while (next < n && s[next] != '[' && s[next] != '|') next++;
+    x = printText(c, s.substring(at, next), x, y, 11, ink);
+    at = next;
+  }
+}
+
+void Ui::row(int i, const String& name, const String& value, int bar, bool cursor, bool inverted, bool keys) {
   GFXcanvas1& c = panel_->canvas;
   int y = BAR_H + i * ROW_H, w = W - 12;
   uint16_t ink = inverted ? WHITE : BLACK, paper = inverted ? BLACK : WHITE;
@@ -244,8 +318,8 @@ void Ui::row(int i, const String& name, const String& value, int bar, bool curso
   else if (cursor) { c.drawRect(0, y, w, ROW_H, BLACK); c.drawRect(1, y + 1, w - 2, ROW_H - 2, BLACK); c.fillRect(0, y, 8, ROW_H, BLACK); }
   c.setTextColor(ink);
   c.setFont(&FreeSansBold12pt7b);
-  c.setCursor(18, y + 24);
-  c.print(name);
+  if (keys) printKeys(c, name, 18, y + 23, 190, ink);
+  else printText(c, name, 18, y + 24, 16, ink);
   c.setFont(&FreeSans12pt7b);
   c.setCursor(w - 14 - textWidth(c, value), y + 24);
   c.print(value);
@@ -275,11 +349,11 @@ void Ui::renderTitle(Node& n) {
 void Ui::renderMenu(Node& n) {
   GFXcanvas1& c = panel_->canvas;
   renderTitle(n);
-  int count = n.kind == 'l' ? n.items.size() : n.kids.size();
+  const int count = n.kind == 'l' ? n.items.size() : n.kids.size(), ROWS = rows(n);
   for (int i = 0; i < ROWS && n.top + i < count; i++) {
     int k = n.top + i;
     bool cursor = k == n.cursor;
-    if (n.kind == 'l') { row(i, n.items[k], k == n.sel ? "current" : "", -1, cursor, false); continue; }
+    if (n.kind == 'l') { row(i, n.items[k], k == n.sel ? "current" : "", -1, cursor, false, n.keys); continue; }
     Node& kid = nodes_[n.kids[k]];
     String value = kid.text;
     int bar = -1;
@@ -289,7 +363,7 @@ void Ui::renderMenu(Node& n) {
     row(i, kid.name, value, bar, cursor, cursor && editing_);
   }
   if (count > ROWS) {   // where the window is in the list
-    int track = H - BAR_H, th = max(12, track * ROWS / count), ty = BAR_H + (long)(track - th) * n.top / (count - ROWS);
+    int track = ROWS * ROW_H, th = max(12, track * ROWS / count), ty = BAR_H + (long)(track - th) * n.top / (count - ROWS);
     c.drawFastVLine(W - 5, BAR_H, track, BLACK);
     c.fillRect(W - 8, ty, 7, th, BLACK);
   }
@@ -301,7 +375,7 @@ void Ui::renderGrid(Node& n) {
   GFXcanvas1& c = panel_->canvas;
   renderTitle(n);
   const int count = n.kids.size(), cols = n.cols, rows = max(1, (count + cols - 1) / cols);
-  const int cw = W / cols, ch = (H - BAR_H) / rows;
+  const int cw = W / cols, ch = (H - BAR_H - (hint().length() ? HINT_H : 0)) / rows;
   for (int k = 0; k < count; k++) {
     Node& kid = nodes_[n.kids[k]];
     const int x = (k % cols) * cw, y = BAR_H + (k / cols) * ch;
@@ -330,6 +404,7 @@ void Ui::renderPage(Node& n) {
   c.setTextColor(BLACK);
   for (int k : n.kids) {
     Node& kid = nodes_[k];
+    if (kid.keys) { printKeys(c, kid.text, kid.px, kid.py, 190, BLACK); continue; }
     c.setFont(FONTS[kid.font]);
     c.setCursor(kid.px, kid.py);
     c.print(kid.kind == 't' || kid.name.isEmpty() ? kid.text : kid.name + "  " + kid.text);
@@ -353,6 +428,10 @@ void Ui::render() {
   if (n.kind == 'p') renderPage(n);
   else if (n.kind == 'g') renderGrid(n);
   else renderMenu(n);
+  if (n.kind != 'p' && hint().length()) {
+    c.drawFastHLine(0, H - HINT_H + 2, W, BLACK);
+    printKeys(c, hint(), 12, H - 10, 190, BLACK);
+  }
 }
 
 void Ui::sendShot() {
