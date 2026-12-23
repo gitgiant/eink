@@ -22,36 +22,45 @@ void Panel::begin(void (*whileBusy)()) {
   canvas.fillScreen(WHITE);
 }
 
+static uint8_t reversed(uint8_t b) {
+  b = b >> 4 | b << 4;
+  b = (b & 0xCC) >> 2 | (b & 0x33) << 2;
+  return (b & 0xAA) >> 1 | (b & 0x55) << 1;
+}
+
 uint32_t Panel::show(bool full) {
+  static_assert(W % 8 == 0, "a turned row must start on a byte");
   const uint8_t* now = canvas.getBuffer();
-  const int stride = (W + 7) / 8;
-  if (first_) full = true;
-  int x0 = stride, x1 = -1, y0 = H, y1 = -1;   // the box that changed, x in bytes
-  for (int y = 0; y < H; y++) {
-    const uint8_t *a = now + y * stride, *b = shown_ + y * stride;
-    if (!memcmp(a, b, stride)) continue;
-    if (y < y0) y0 = y;
-    y1 = y;
-    for (int x = 0; x < stride; x++)
-      if (a[x] != b[x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
-  }
+  const int stride = W / 8;
+  const bool flip = flip_;
+  if (first_ || flip != shownFlip_) full = true;
+  int x0 = stride, x1 = -1, y0 = H, y1 = -1;   // the box that changed on the panel, x in bytes
+  for (int y = 0, i = 0; y < H; y++)
+    for (int x = 0; x < stride; x++, i++) {
+      const uint8_t b = flip ? reversed(now[BYTES - 1 - i]) : now[i];   // turned: the last pixel comes first
+      if (b == shown_[i]) continue;
+      shown_[i] = b;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      y1 = y;
+    }
   if (y1 < 0 && !full) return 0;
+  shownFlip_ = flip;
   uint32_t t = millis();
   if (full) {
-    epd.writeImageForFullRefresh(now, 0, 0, W, H);
+    epd.writeImageForFullRefresh(shown_, 0, 0, W, H);
     epd.refresh(false);
-    epd.writeImageAgain(now, 0, 0, W, H);
+    epd.writeImageAgain(shown_, 0, 0, W, H);
     partials_ = 0;
     first_ = false;
   } else {
-    int x = x0 * 8, w = (x1 - x0 + 1) * 8, h = y1 - y0 + 1;
-    if (x + w > W) w = W - x;
-    epd.writeImagePart(now, x, y0, W, H, x, y0, w, h);
+    const int x = x0 * 8, w = (x1 - x0 + 1) * 8, h = y1 - y0 + 1;
+    epd.writeImagePart(shown_, x, y0, W, H, x, y0, w, h);
     epd.refresh(x, y0, w, h);
-    epd.writeImagePartAgain(now, x, y0, W, H, x, y0, w, h);
+    epd.writeImagePartAgain(shown_, x, y0, W, H, x, y0, w, h);
     partials_++;
   }
-  memcpy(shown_, now, BYTES);
   return millis() - t;
 }
 

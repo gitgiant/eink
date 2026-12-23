@@ -378,7 +378,7 @@ void Ui::tick() {
     sendJson(link_, d);
     if (other_) sendJson(other_, d);   // whichever link has a host on it
   }
-  bool full = !dirty_ && panel_->partials() >= FULL_AFTER && now - lastActivity_ > FULL_IDLE_MS;
+  bool full = panel_->turned() || (!dirty_ && panel_->partials() >= FULL_AFTER && now - lastActivity_ > FULL_IDLE_MS);
   if (dirty_ || full) {
     dirty_ = false;
     render();

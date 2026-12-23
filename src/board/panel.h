@@ -17,11 +17,18 @@ class Panel {
   // Puts the canvas on the panel: only the box that changed, as a partial update, or everything
   // with a full refresh if `full`. Returns the milliseconds it took, 0 if nothing had changed.
   uint32_t show(bool full = false);
+  // Turns the picture by 180 degrees, for a panel mounted the other way up. The canvas stays as it
+  // is; the next show() is a full refresh. May be called from another task, and before begin().
+  void flip(bool on) { flip_ = on; }
+  bool flipped() const { return flip_; }
+  bool turned() const { return flip_ != shownFlip_; }   // flipped since the last show()
   int partials() const { return partials_; }   // partial updates since the last full refresh
   static const int BYTES = (W + 7) / 8 * H;
 
  private:
-  uint8_t* shown_ = nullptr;   // what the panel shows now
+  uint8_t* shown_ = nullptr;   // what the panel shows now, as the panel has it (turned if flipped)
+  volatile bool flip_ = false;
+  bool shownFlip_ = false;
   int partials_ = 0;
   bool first_ = true;
 };

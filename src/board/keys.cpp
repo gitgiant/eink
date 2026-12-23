@@ -32,6 +32,7 @@ bool Keys::poll(KeyEvent& e) {
     return true;
   }
   uint32_t now = millis();
+  const auto turned = [this](Key k) { return !flip_ ? k : k == KEY_UP ? KEY_DOWN : k == KEY_DOWN ? KEY_UP : k; };
   for (One& k : keys_) {
     bool down = digitalRead(k.pin) == LOW;
     if (down != k.down && now - k.changed >= DEBOUNCE_MS) {
@@ -39,10 +40,10 @@ bool Keys::poll(KeyEvent& e) {
       k.changed = now;
       k.repeat = 0;
       k.next = now + HOLD_MS;
-      if (down) { e = {k.key, 0}; return true; }
+      if (down) { e = {turned(k.key), 0}; return true; }
     } else if (k.down && (k.key == KEY_UP || k.key == KEY_DOWN) && (int32_t)(now - k.next) >= 0) {
       k.next = now + REPEAT_MS;
-      e = {k.key, ++k.repeat};
+      e = {turned(k.key), ++k.repeat};
       return true;
     }
   }
