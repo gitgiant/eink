@@ -12,6 +12,10 @@
 //       name, text and a bar. The grid's own value is the selected cell (counted from 0): the dial
 //       turns that cell's value, the press selects the next cell (and says so, as a "v" of the grid).
 //
+//   "d" desk: a screen the host runs itself: four things for the row keys (see "tabs") at the left, rows with
+//       a bar in the middle, one of them inverted, and slots at the right. The host sends all of it ("d" below)
+//       and gets the keys. Its child nodes are menus that the host opens with "go"; Back in them returns to it.
+//
 // Host to terminal:
 //   {"t":"reset"}                                   forget every node
 //   {"t":"n","id":7,"p":2,"k":"v","n":"Cutoff","max":200,"v":120,"x":"1.2 kHz"}   add a node
@@ -31,6 +35,12 @@
 //                                                   says another part follows (a long list comes
 //                                                   in several messages)
 //   {"t":"go","id":9}                               open a node (its parent is where Back goes)
+//   {"t":"d","id":4,"k":[["Level","88 %",0],...],   a desk: name, text and 1 for inverted, for each row key;
+//    "r":[["1","Piano",880,"88 %"],...],"at":2,      rows: number, name, bar 0..1000 (-1 none), text; the inverted one;
+//    "h":"Effects","s":[[1,"Echo","20 %"],...],      the slots' heading; slots: 1 on, 0 off, -1 no box; name, text;
+//    "n":6,"x":[["To A",300,"30 %"]],                slots to draw; lines under them: name, bar 0..1000, text;
+//    "slot":-1,"move":0,"deep":0}                    the inverted slot or line (-1 none), 1: with arrows; 1: Back is the
+//                                                   host's (else it leaves the desk)
 //   {"t":"bar","x":"Ch 3  120 bpm"}                 the text at the right of the title bar ("l": see "tabs")
 //   {"t":"hint","k":"m","x":"[Enter] choose"}       a line at the foot of the screen, written as with "keys",
 //                                                   while a menu ("m"), list ("l") or grid ("g") is open, or
@@ -52,6 +62,7 @@
 //   {"t":"p","id":9,"i":1}                          the user picked a list item
 //   {"t":"open","id":5}                             a menu, list or page was opened
 //   {"t":"key","k":"up","r":0}                      a key event (r: repeat count)
+//   {"t":"d","id":4,"k":"up"}                       a key on a desk: up, down, ok, back, or pick with "i", the row key
 //   {"t":"drawn","ms":470,"full":0,"n":3}           the panel was updated
 //   {"t":"at","id":7}                               the cursor is on that node (in a menu: as it moves,
 //                                                   and when the menu opens)
@@ -123,6 +134,8 @@ class Ui {
   void renderGrid(Node& n);
   void renderTitle(Node& n);
   void renderTabs();
+  void renderDesk(Node& n);
+  void deskKey(const char* key, int i = 0);
   int rowsTop(const Node& n) const;        // where the first row starts
   int rowHeight(const Node& n) const;
   void sayCursor();

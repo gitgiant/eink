@@ -2,6 +2,7 @@
 #include <ArduinoJson.h>
 #include <Fonts/FreeSans9pt7b.h>
 #include <Fonts/FreeSans12pt7b.h>
+#include <Fonts/FreeSansBold9pt7b.h>
 #include <Fonts/FreeSansBold12pt7b.h>
 #include <Fonts/FreeSansBold18pt7b.h>
 #include <Fonts/FreeSansBold24pt7b.h>
@@ -123,6 +124,16 @@ void Ui::onMessage(const uint8_t* data, int len) {
     openTab(d["i"] | -1);
   } else if (!strcmp(t, "pick")) {
     pick(d["i"] | -1);
+  } else if (!strcmp(t, "d")) {   // kept as it came, read when it is drawn
+    const int i = find(d["id"] | -1);
+    if (i < 0) return;
+    nodes_[i].value = d["deep"] | 0;
+    String s;
+    s.reserve(len);
+    for (int k = 0; k < len; k++) s += (char)data[k];
+    if (nodes_[i].text == s) return;
+    nodes_[i].text = s;
+    if (i == cur_) dirty_ = true;
   } else if (!strcmp(t, "hint")) {
     const char* k = d["k"] | "";
     const char* at = *k ? strchr(HINTS, *k) : nullptr;
@@ -180,7 +191,7 @@ void Ui::change(Node& n, int by, int repeat) {
 
 void Ui::activate(int index) {
   Node& n = nodes_[index];
-  if (n.kind == 'm' || n.kind == 'p' || n.kind == 'l' || n.kind == 'g') open(index);
+  if (n.kind == 'm' || n.kind == 'p' || n.kind == 'l' || n.kind == 'g' || n.kind == 'd') open(index);
   else if (n.kind == 'v') setEditing(true);
   else if (n.kind == 'a') {
     JsonDocument d;
@@ -200,17 +211,25 @@ void Ui::openTab(int i) {
   lastActivity_ = millis();
   dirty_ = true;
   if (tabOf(cur_) != i) open(tabs_[i]);
+  else if (nodes_[cur_].kind == 'd' && nodes_[cur_].value) deskKey("back");
   else open(nodes_[cur_].parent >= 0 ? nodes_[cur_].parent : home_ >= 0 ? home_ : cur_);
 }
 
 void Ui::pick(int i) {
   if (!ready_ || cur_ < 0 || i < 0) return;
   Node& n = nodes_[cur_];
+  if (n.kind == 'd') { lastActivity_ = millis(); deskKey("pick", i); return; }
   const int count = n.kind == 'l' ? n.items.size() : n.kind == 'm' ? n.kids.size() : 0, at = n.top + i;
   if (i >= rows(n) || at >= count) return;
   if (editing_ && at == n.cursor) { onKey({KEY_OK, 0}); return; }
   if (at != n.cursor) { setEditing(false); n.cursor = at; sayCursor(); }
   onKey({KEY_OK, 0});
+}
+
+void Ui::deskKey(const char* key, int i) {
+  JsonDocument d;
+  d["t"] = "d"; d["id"] = nodes_[cur_].id; d["k"] = key; d["i"] = i;
+  sendJson(link_, d);
 }
 
 void Ui::onKey(const KeyEvent& e) {
@@ -222,6 +241,13 @@ void Ui::onKey(const KeyEvent& e) {
   dirty_ = true;
   Node& n = nodes_[cur_];
   if (e.key == KEY_MENU) { open(n.kind == 'p' || n.kind == 'g' ? menu_ : home_ >= 0 ? home_ : menu_); return; }
+
+  if (n.kind == 'd') {
+    if (e.key == KEY_BACK && !n.value) open(n.parent >= 0 ? n.parent : home_ >= 0 ? home_ : cur_);
+    else deskKey(keyName(e.key));
+    dirty_ = nodes_[cur_].kind != 'd';   // a desk is drawn again when the host has answered
+    return;
+  }
 
   if (n.kind == 'g') {
     const int count = n.kids.size();
@@ -475,6 +501,88 @@ void Ui::renderGrid(Node& n) {
   if (!count) { c.setTextColor(BLACK); c.setFont(&FreeSansBold12pt7b); c.setCursor(18, BAR_H + 24); c.print("(empty)"); }
 }
 
+void Ui::renderDesk(Node& n) {
+  GFXcanvas1& c = panel_->canvas;
+  JsonDocument d;
+  if (deserializeJson(d, n.text)) return;
+  const int top = BAR_H, high = H - FOOT_H - BAR_H;
+  auto small = [&](const String& s, int x, int y, uint16_t ink) { c.setTextColor(ink); c.setFont(&FreeSans9pt7b); return printText(c, s, x, y, 12, ink); };
+  auto smallRight = [&](const String& s, int x, int y, uint16_t ink) { c.setFont(&FreeSans9pt7b); small(s, x - textWidth(c, s), y, ink); };
+  auto bold = [&](const String& s, int x, int y, uint16_t ink) { c.setTextColor(ink); c.setFont(&FreeSansBold12pt7b); printText(c, s, x, y, 16, ink); };
+  auto cut = [&](String s, int room) { c.setFont(&FreeSans9pt7b); while (s.length() && textWidth(c, s) > room) s.remove(s.length() - 1); return s; };
+
+  // The row keys.
+  const int KW = 158, kh = high / 4;
+  int i = 0;
+  for (JsonArray k : d["k"].as<JsonArray>()) {
+    const String name = k[0] | "", text = k[1] | "";
+    const bool on = (k[2] | 0) != 0;
+    const int y = top + i * kh;
+    const uint16_t ink = on ? WHITE : BLACK;
+    if (on) c.fillRect(0, y, KW, kh, BLACK);
+    else if (i) c.drawFastHLine(0, y, KW, BLACK);
+    if (name.length() && i < (int)rowKeys_.size()) {
+      c.setTextColor(ink);
+      printKeys(c, "[" + rowKeys_[i] + "]", 8, y + 31, 0, ink);
+      bold(name, 50, y + (text.length() ? 22 : 31), ink);
+      if (text.length()) small(text, 50, y + 42, ink);
+    }
+    i++;
+  }
+
+  // The rows.
+  const int RX = 164, RW = 300, at = d["at"] | -1, rows = max(1, (int)d["r"].size()), rh = (high - 6) / rows;
+  i = 0;
+  for (JsonArray r : d["r"].as<JsonArray>()) {
+    const int y = top + 3 + i * rh, base = y + (rh + 11) / 2, bar = r[2] | -1;
+    const uint16_t ink = i == at ? WHITE : BLACK;
+    if (i == at) c.fillRect(RX, y, RW, rh - 1, BLACK);
+    small(r[0] | "", RX + 8, base, ink);
+    small(cut(r[1] | "", bar >= 0 ? 122 : 170), RX + 30, base, ink);
+    if (bar >= 0) {
+      c.drawRect(RX + 158, base - 9, 70, 8, ink);
+      c.fillRect(RX + 158, base - 9, 70L * min(bar, 1000) / 1000, 8, ink);
+    }
+    smallRight(r[3] | "", RX + RW - 8, base, ink);
+    i++;
+  }
+
+  // The slots.
+  const int SX = 492, SW = W - 8 - SX, slot = d["slot"] | -1, slots = d["n"] | 0, more = d["x"].size(), MH = 20;
+  const int sh = slots ? (high - 30 - more * MH) / slots : 0, mid = (sh + 12) / 2;   // mid: a slot's baseline
+  small(cut(d["h"] | "", SW - 8), SX + 8, top + 20, BLACK);
+  for (i = 0; i < slots; i++) {
+    const int y = top + 28 + i * sh;
+    JsonArray s = d["s"][i];
+    const uint16_t ink = i == slot ? WHITE : BLACK;
+    if (i == slot) c.fillRect(SX, y, SW, sh - 2, BLACK);
+    else c.drawRect(SX, y, SW, sh - 2, BLACK);
+    if (s.isNull()) continue;
+    const int on = s[0] | 0;
+    if (on < 0) { small(s[1] | "", SX + 28, y + mid - 2, ink); continue; }
+    c.drawRect(SX + 8, y + sh / 2 - 6, 11, 11, ink);
+    if (on) c.fillRect(SX + 10, y + sh / 2 - 4, 7, 7, ink);
+    if (sh >= 26) bold(s[1] | "", SX + 28, y + mid, ink);
+    else { c.setTextColor(ink); c.setFont(&FreeSansBold9pt7b); printText(c, s[1] | "", SX + 28, y + mid - 1, 12, ink); }
+    smallRight(s[2] | "", SX + SW - 8, y + mid - 1, ink);
+    if (i == slot && (d["move"] | 0)) {
+      const int ax = SX - 14;
+      c.fillTriangle(ax, y + 1, ax - 7, y + 9, ax + 7, y + 9, BLACK);
+      c.fillTriangle(ax, y + sh - 3, ax - 7, y + sh - 11, ax + 7, y + sh - 11, BLACK);
+    }
+  }
+  for (i = 0; i < more; i++) {   // lines with a bar under the slots
+    const int y = top + 30 + slots * sh + i * MH;
+    JsonArray x = d["x"][i];
+    const uint16_t ink = slots + i == slot ? WHITE : BLACK;
+    if (slots + i == slot) c.fillRect(SX, y, SW, MH - 1, BLACK);
+    small(x[0] | "", SX + 8, y + 15, ink);
+    c.drawRect(SX + 110, y + 6, 100, 8, ink);
+    c.fillRect(SX + 110, y + 6, 100L * constrain((int)(x[1] | 0), 0, 1000) / 1000, 8, ink);
+    smallRight(x[2] | "", SX + SW - 8, y + 15, ink);
+  }
+}
+
 void Ui::renderPage(Node& n) {
   GFXcanvas1& c = panel_->canvas;
   c.setTextColor(BLACK);
@@ -503,6 +611,7 @@ void Ui::render() {
   Node& n = nodes_[cur_];
   if (n.kind == 'p') renderPage(n);
   else if (n.kind == 'g') renderGrid(n);
+  else if (n.kind == 'd') renderDesk(n);
   else renderMenu(n);
   if (tabs_.size()) renderTabs();
   else if (n.kind != 'p' && hint().length()) {
