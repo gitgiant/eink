@@ -34,6 +34,8 @@
 //                                                   "add":1 adds them to those it has, "more":1
 //                                                   says another part follows (a long list comes
 //                                                   in several messages)
+//   {"t":"rows","id":3,"ids":[4,6]}                 which of its own nodes a menu shows, and in what order; the
+//                                                   others stay, for another "rows". The cursor stays on its row
 //   {"t":"go","id":9}                               open a node (its parent is where Back goes)
 //   {"t":"d","id":4,"k":[["Level","88 %",0],...],   a desk: name, text and 1 for inverted, for each row key;
 //    "r":[["1","Piano",880,"88 %"],...],"at":2,      rows: number, name, bar 0..1000 (-1 none), text; the inverted one;

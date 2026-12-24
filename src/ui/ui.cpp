@@ -102,6 +102,22 @@ void Ui::onMessage(const uint8_t* data, int len) {
     if (n.top >= (int)n.items.size()) n.top = n.cursor;
     keepInView(n);
     dirty_ = true;
+  } else if (!strcmp(t, "rows")) {
+    const int i = find(d["id"] | -1);
+    if (i < 0) return;
+    Node& n = nodes_[i];
+    const int on = n.cursor < (int)n.kids.size() ? n.kids[n.cursor] : -1;
+    n.kids.clear();
+    for (JsonVariant id : d["ids"].as<JsonArray>()) { const int k = find(id | -1); if (k >= 0 && nodes_[k].parent == i) n.kids.push_back(k); }
+    int at = -1;
+    for (size_t k = 0; k < n.kids.size(); k++) if (n.kids[k] == on) at = k;
+    if (at < 0 && i == cur_) setEditing(false);
+    if (at < 0) n.top = 0;
+    n.cursor = max(at, 0);
+    n.top = min(n.top, max(0, (int)n.kids.size() - rows(n)));
+    keepInView(n);
+    if (i == cur_) sayCursor();
+    dirty_ = true;
   } else if (!strcmp(t, "go")) {
     int i = find(d["id"] | -1);
     if (i < 0 || !ready_) return;
