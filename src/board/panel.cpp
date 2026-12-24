@@ -32,12 +32,13 @@ uint32_t Panel::show(bool full) {
   static_assert(W % 8 == 0, "a turned row must start on a byte");
   const uint8_t* now = canvas.getBuffer();
   const int stride = W / 8;
-  const bool flip = flip_;
-  if (first_ || flip != shownFlip_) full = true;
+  const bool flip = flip_, dark = dark_;
+  const uint8_t ink = dark ? 0xFF : 0;
+  if (first_ || flip != shownFlip_ || dark != shownDark_) full = true;
   int x0 = stride, x1 = -1, y0 = H, y1 = -1;   // the box that changed on the panel, x in bytes
   for (int y = 0, i = 0; y < H; y++)
     for (int x = 0; x < stride; x++, i++) {
-      const uint8_t b = flip ? reversed(now[BYTES - 1 - i]) : now[i];   // turned: the last pixel comes first
+      const uint8_t b = (flip ? reversed(now[BYTES - 1 - i]) : now[i]) ^ ink;   // turned: the last pixel comes first
       if (b == shown_[i]) continue;
       shown_[i] = b;
       if (x < x0) x0 = x;
@@ -47,6 +48,7 @@ uint32_t Panel::show(bool full) {
     }
   if (y1 < 0 && !full) return 0;
   shownFlip_ = flip;
+  shownDark_ = dark;
   uint32_t t = millis();
   if (full) {
     epd.writeImageForFullRefresh(shown_, 0, 0, W, H);

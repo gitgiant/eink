@@ -14,6 +14,10 @@ const int FOOT_H = 34;                 // with tabs: the bar at the foot
 const char HINTS[] = "mlge";           // what is open: a menu, a list, a grid, a value being turned
 const int FULL_AFTER = 30;            // partial updates before a full refresh is due
 const uint32_t FULL_IDLE_MS = 4000;   // and only once the user has been still this long
+// With trails the ghosts of old pictures are wanted. But the panel's maker asks for a full refresh every 5 partial
+// updates, and warns of ghosts that stay for good, so there is still an end to it.
+const int TRAILS_FULL_AFTER = 200;
+const uint32_t TRAILS_FULL_MS = 3600000;
 static const GFXfont* const FONTS[] = {&FreeSans9pt7b, &FreeSansBold12pt7b, &FreeSansBold18pt7b, &FreeSansBold24pt7b};
 
 void Ui::begin(Panel& panel, Link& link, Keys& keys, Link* second) {
@@ -415,6 +419,20 @@ void Ui::row(const Node& n, int i, const String& name, const String& value, int 
 }
 
 // The tabs along the top, the open one inverted and with the name of the menu open below it, and the bar at the foot.
+// A bar across the screen that fades in dots from black (left of x0) to white (right of x1), a line on top.
+static void shade(GFXcanvas1& c, int y, int h, int x0, int x1) {
+  static const uint8_t DOTS[8][8] = {   // ordered dither (Bayer)
+      {0, 32, 8, 40, 2, 34, 10, 42},  {48, 16, 56, 24, 50, 18, 58, 26}, {12, 44, 4, 36, 14, 46, 6, 38},
+      {60, 28, 52, 20, 62, 30, 54, 22}, {3, 35, 11, 43, 1, 33, 9, 41},  {51, 19, 59, 27, 49, 17, 57, 25},
+      {15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21}};
+  if (x1 <= x0) x1 = x0 + 1;
+  c.fillRect(0, y, x0, h, BLACK);
+  c.fillRect(x1, y, W - x1, h, WHITE);
+  for (int j = 0; j < h; j++)
+    for (int x = x0; x < x1; x++) c.drawPixel(x, y + j, (x - x0) * 64 / (x1 - x0) > DOTS[j & 7][x & 7] ? WHITE : BLACK);
+  c.drawFastHLine(0, y, W, BLACK);
+}
+
 void Ui::renderTabs() {
   GFXcanvas1& c = panel_->canvas;
   const int on = tabOf(cur_), w = W / tabs_.size();
@@ -439,16 +457,18 @@ void Ui::renderTabs() {
     printText(c, name, x, 24, 16, ink);
   }
   c.drawFastHLine(0, BAR_H - 1, W, BLACK);
-  c.fillRect(0, H - FOOT_H, W, FOOT_H, BLACK);
-  c.setTextColor(WHITE);
   c.setFont(&FreeSans12pt7b);
   const int right = W - 12 - textWidth(c, bar_);
-  c.setCursor(right, H - 10);
-  c.print(bar_);
   c.setFont(&FreeSansBold12pt7b);
   String left = barLeft_;
   while (left.length() && 12 + textWidth(c, left) > right - 16) left.remove(left.length() - 1);
+  shade(c, H - FOOT_H, FOOT_H, 12 + textWidth(c, left) + 14, right - 14);
+  c.setTextColor(WHITE);
   printText(c, left, 12, H - 10, 16, WHITE);
+  c.setFont(&FreeSans12pt7b);
+  c.setTextColor(BLACK);
+  c.setCursor(right, H - 10);
+  c.print(bar_);
 }
 
 void Ui::renderTitle(Node& n) {
@@ -662,9 +682,12 @@ void Ui::tick() {
     sendJson(link_, d);
     if (other_) sendJson(other_, d);   // whichever link has a host on it
   }
-  bool full = panel_->turned() || (!dirty_ && panel_->partials() >= FULL_AFTER && now - lastActivity_ > FULL_IDLE_MS);
+  const int partials = panel_->partials();
+  const bool due = trails_ ? partials >= TRAILS_FULL_AFTER || (partials && now - lastFull_ > TRAILS_FULL_MS) : partials >= FULL_AFTER;
+  bool full = panel_->turned() || wipe_ || (!dirty_ && due && now - lastActivity_ > FULL_IDLE_MS);
   if (dirty_ || full) {
     dirty_ = false;
+    if (full) { wipe_ = false; lastFull_ = now; }
     render();
     uint32_t ms = panel_->show(full);
     if (ms) {

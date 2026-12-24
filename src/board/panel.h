@@ -21,14 +21,17 @@ class Panel {
   // is; the next show() is a full refresh. May be called from another task, and before begin().
   void flip(bool on) { flip_ = on; }
   bool flipped() const { return flip_; }
-  bool turned() const { return flip_ != shownFlip_; }   // flipped since the last show()
+  // White on black. As flip(): the canvas stays as it is, and the next show() is a full refresh.
+  void dark(bool on) { dark_ = on; }
+  bool isDark() const { return dark_; }
+  bool turned() const { return flip_ != shownFlip_ || dark_ != shownDark_; }   // flipped or darkened since the last show()
   int partials() const { return partials_; }   // partial updates since the last full refresh
   static const int BYTES = (W + 7) / 8 * H;
 
  private:
-  uint8_t* shown_ = nullptr;   // what the panel shows now, as the panel has it (turned if flipped)
-  volatile bool flip_ = false;
-  bool shownFlip_ = false;
+  uint8_t* shown_ = nullptr;   // what the panel shows now, as the panel has it (turned if flipped, inverted if dark)
+  volatile bool flip_ = false, dark_ = false;
+  bool shownFlip_ = false, shownDark_ = false;
   int partials_ = 0;
   bool first_ = true;
 };
