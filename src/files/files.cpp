@@ -83,7 +83,7 @@ void Files::tick() {
 }
 
 void Files::onMessage(Link& link, const uint8_t* data, int len) {
-  static Out out;
+  static Out& out = *new Out;   // big enough that malloc takes it from PSRAM
   In in{data, len};
   const uint8_t op = in.u8(), tag = in.u8();
   out.n = 0;

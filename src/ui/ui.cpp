@@ -365,15 +365,14 @@ static const uint8_t DOTS[8][8] = {   // ordered dither (Bayer)
 // with a clear rim of 3 pixels around everything drawn.
 static void glow(GFXcanvas1& c, int x, int y, int w, int h, int from, int to) {
   const int B = W / 8, x1 = min(x + w, W), y1 = min(y + h, H);
-  static uint8_t rows[7][W / 8];   // the rows as they were, three above to three below
-  auto load = [&](int r) { if (r >= y && r < y1) memcpy(rows[r % 7], c.getBuffer() + r * B, B); };
-  for (int r = y; r < y + 3; r++) load(r);
+  static uint8_t* was = nullptr;   // as it was before the dots; so big that malloc takes it from PSRAM
+  if (!was && !(was = (uint8_t*)malloc(Panel::BYTES))) return;
+  memcpy(was + y * B, c.getBuffer() + y * B, (y1 - y) * B);
   for (int j = y; j < y1; j++) {
-    load(j + 3);
     uint8_t paper[W / 8];   // a bit is off where one of the seven rows has ink
     memset(paper, 0xFF, B);
     for (int r = max(j - 3, y); r <= min(j + 3, y1 - 1); r++)
-      for (int k = x >> 3; k <= (x1 - 1) >> 3; k++) paper[k] &= rows[r % 7][k];
+      for (int k = x >> 3; k <= (x1 - 1) >> 3; k++) paper[k] &= was[r * B + k];
     uint8_t* line = c.getBuffer() + j * B;
     int ink = x - 9;        // the last column with ink, up to 3 to the right
     for (int i = x - 3; i < x1; i++) {
