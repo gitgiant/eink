@@ -768,7 +768,8 @@ void Ui::tick() {
     if (full) { wipe_ = false; lastFull_ = now; }
     const uint32_t from = millis();
     render();
-    uint32_t ms = panel_->show(full);
+    drawMs_ = millis() - from;
+    uint32_t ms = panel_->show(full, pictureShown(pic) ? pictures_[pic]->seenAt() : 0, &dirty_);
     lastShow_ = millis();
     if (ms && !full) refreshMs_ = lastShow_ - from;
     if (ms) {

@@ -16,7 +16,12 @@ class Panel {
   void begin(void (*whileBusy)() = nullptr);
   // Puts the canvas on the panel: only the box that changed, as a partial update, or everything
   // with a full refresh if `full`. Returns the milliseconds it took, 0 if nothing had changed.
-  uint32_t show(bool full = false);
+  // seenAt: when a partial update should be done (millis; 0: as soon as it can). Everything is sent before, then it waits
+  // for the moment, but not once *hurry is true.
+  uint32_t show(bool full = false, uint32_t seenAt = 0, const bool* hurry = nullptr);
+  uint32_t doneAt() const { return doneAt_; }   // when the last partial update was seen (millis),
+  uint32_t sendMs() const { return sendMs_; }   // how long sending it took,
+  uint32_t waveMs() const { return waveMs_; }   // and the panel itself
   // Turns the picture by 180 degrees, for a panel mounted the other way up. The canvas stays as it
   // is; the next show() is a full refresh. May be called from another task, and before begin().
   void flip(bool on) { flip_ = on; }
@@ -33,6 +38,7 @@ class Panel {
   volatile bool flip_ = false, dark_ = false;
   bool shownFlip_ = false, shownDark_ = false;
   int partials_ = 0;
+  uint32_t doneAt_ = 0, sendMs_ = 0, waveMs_ = 430;
   bool first_ = true;
 };
 

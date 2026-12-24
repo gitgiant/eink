@@ -28,7 +28,7 @@ static uint8_t reversed(uint8_t b) {
   return (b & 0xAA) >> 1 | (b & 0x55) << 1;
 }
 
-uint32_t Panel::show(bool full) {
+uint32_t Panel::show(bool full, uint32_t seenAt, const bool* hurry) {
   static_assert(W % 8 == 0, "a turned row must start on a byte");
   const uint8_t* now = canvas.getBuffer();
   const int stride = W / 8;
@@ -59,7 +59,16 @@ uint32_t Panel::show(bool full) {
   } else {
     const int x = x0 * 8, w = (x1 - x0 + 1) * 8, h = y1 - y0 + 1;
     epd.writeImagePart(shown_, x, y0, W, H, x, y0, w, h);
+    sendMs_ = millis() - t;
+    while (seenAt && busyHook && !(hurry && *hurry)) {
+      const int32_t wait = seenAt - waveMs_ - millis();
+      if (wait <= 0 || wait > 2000) break;
+      busyHook();
+    }
+    const uint32_t from = millis();
     epd.refresh(x, y0, w, h);
+    doneAt_ = millis();
+    waveMs_ = doneAt_ - from;
     epd.writeImagePartAgain(shown_, x, y0, W, H, x, y0, w, h);
     partials_++;
   }

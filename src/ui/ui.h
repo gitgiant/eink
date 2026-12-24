@@ -107,6 +107,7 @@ class Picture {
  public:
   virtual bool fresh() = 0;                             // it has changed since it was last drawn
   virtual void draw(GFXcanvas1& c, int y, int h) = 0;   // fills those rows, all their width
+  virtual uint32_t seenAt() { return 0; }                // when the one just drawn should be seen (millis; 0: at once)
   virtual bool under() const { return false; }          // the page's texts go over it, with a clear rim
 };
 
@@ -125,6 +126,7 @@ class Ui {
   bool trails() const { return trails_; }
   uint32_t refreshMs() const { return refreshMs_; }   // what the last partial refresh took, drawing it too
   static const int PICTURES = 2;
+  uint32_t drawMs() const { return drawMs_; }         // the drawing of it alone
   void picture(Picture* p, int which = 0) { pictures_[which] = p; }
   bool pictureShown(int which = 0) const { return pictures_[which] && ready_ && cur_ >= 0 && nodes_[cur_].picH > 0 && nodes_[cur_].pic == which; }
 
@@ -134,7 +136,7 @@ class Ui {
   Link* other_ = nullptr;
   Keys* keys_ = nullptr;
   Picture* pictures_[PICTURES] = {};
-  uint32_t lastShow_ = 0, lastPicture_ = 0, refreshMs_ = 470;
+  uint32_t lastShow_ = 0, lastPicture_ = 0, refreshMs_ = 470, drawMs_ = 0;
   std::vector<Node> nodes_;
   bool ready_ = false, dirty_ = true, editing_ = false, shot_ = false;
   int cur_ = -1, home_ = -1, menu_ = -1;   // node indexes
