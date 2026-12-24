@@ -9,6 +9,7 @@
 namespace eink {
 
 const int BAR_H = 34, ROW_H = 34, HINT_H = ROW_H;
+const int FOOT_H = 34, PATH_H = 26;    // with tabs: the bar at the foot, and where a menu below a tab says what it is
 const char HINTS[] = "mlge";           // what is open: a menu, a list, a grid, a value being turned
 const int FULL_AFTER = 30;            // partial updates before a full refresh is due
 const uint32_t FULL_IDLE_MS = 4000;   // and only once the user has been still this long
@@ -44,6 +45,8 @@ void Ui::onMessage(const uint8_t* data, int len) {
   if (!strcmp(t, "reset")) {
     nodes_.clear();
     for (String& h : hints_) h = "";
+    tabs_.clear(); rowKeys_.clear();
+    barLeft_ = "";
     ready_ = editing_ = false;
     cur_ = home_ = menu_ = -1;
     dirty_ = true;
@@ -109,8 +112,17 @@ void Ui::onMessage(const uint8_t* data, int len) {
     nodes_[i].dial = d["dial"] | -1;
     nodes_[i].ok = d["ok"] | -1;
   } else if (!strcmp(t, "bar")) {
-    bar_ = d["x"] | "";
+    set(bar_, String(d["x"] | ""));
+    set(barLeft_, String(d["l"] | ""));
+  } else if (!strcmp(t, "tabs")) {
+    tabs_.clear(); rowKeys_.clear();
+    for (JsonVariant id : d["ids"].as<JsonArray>()) { const int i = find(id | -1); if (i >= 0) tabs_.push_back(i); }
+    for (JsonVariant k : d["keys"].as<JsonArray>()) rowKeys_.push_back(k | "");
     dirty_ = true;
+  } else if (!strcmp(t, "tab")) {
+    openTab(d["i"] | -1);
+  } else if (!strcmp(t, "pick")) {
+    pick(d["i"] | -1);
   } else if (!strcmp(t, "hint")) {
     const char* k = d["k"] | "";
     const char* at = *k ? strchr(HINTS, *k) : nullptr;
@@ -175,6 +187,30 @@ void Ui::activate(int index) {
     d["t"] = "a"; d["id"] = n.id;
     sendJson(link_, d);
   }
+}
+
+int Ui::tabOf(int index) const {
+  for (int at = index; at >= 0; at = nodes_[at].parent)
+    for (size_t i = 0; i < tabs_.size(); i++) if (tabs_[i] == at) return i;
+  return -1;
+}
+
+void Ui::openTab(int i) {
+  if (!ready_ || i < 0 || i >= (int)tabs_.size()) return;
+  lastActivity_ = millis();
+  dirty_ = true;
+  if (tabOf(cur_) != i) open(tabs_[i]);
+  else open(nodes_[cur_].parent >= 0 ? nodes_[cur_].parent : home_ >= 0 ? home_ : cur_);
+}
+
+void Ui::pick(int i) {
+  if (!ready_ || cur_ < 0 || i < 0) return;
+  Node& n = nodes_[cur_];
+  const int count = n.kind == 'l' ? n.items.size() : n.kind == 'm' ? n.kids.size() : 0, at = n.top + i;
+  if (i >= rows(n) || at >= count) return;
+  if (editing_ && at == n.cursor) { onKey({KEY_OK, 0}); return; }
+  if (at != n.cursor) { setEditing(false); n.cursor = at; sayCursor(); }
+  onKey({KEY_OK, 0});
 }
 
 void Ui::onKey(const KeyEvent& e) {
@@ -244,9 +280,13 @@ const String& Ui::hint() const {
 
 // The same with and without editing, so that the rows stay where they are.
 int Ui::rows(const Node& n) const {
+  if (rowKeys_.size()) return rowKeys_.size();
   const char* at = strchr(HINTS, n.kind);
   return (H - BAR_H - (at && hints_[at - HINTS].length() ? HINT_H : 0)) / ROW_H;
 }
+
+int Ui::rowsTop(const Node& n) const { return BAR_H + (tabs_.size() && n.parent >= 0 ? PATH_H : 0); }
+int Ui::rowHeight(const Node& n) const { return tabs_.size() ? (H - FOOT_H - rowsTop(n)) / rows(n) : ROW_H; }
 
 void Ui::keepInView(Node& n) {
   if (n.cursor < n.top) n.top = n.cursor;
@@ -310,29 +350,65 @@ static void printKeys(GFXcanvas1& c, const String& s, int x, int y, int column, 
   }
 }
 
-void Ui::row(int i, const String& name, const String& value, int bar, bool cursor, bool inverted, bool keys) {
+void Ui::row(const Node& n, int i, const String& name, const String& value, int bar, bool cursor, bool inverted, bool keys) {
   GFXcanvas1& c = panel_->canvas;
-  int y = BAR_H + i * ROW_H, w = W - 12;
+  const int h = rowHeight(n), y = rowsTop(n) + i * h, w = W - 12, base = y + (h - ROW_H) / 2;   // base: as if it were ROW_H high
   uint16_t ink = inverted ? WHITE : BLACK, paper = inverted ? BLACK : WHITE;
-  if (inverted) c.fillRect(0, y, w, ROW_H, BLACK);
-  else if (cursor) { c.drawRect(0, y, w, ROW_H, BLACK); c.drawRect(1, y + 1, w - 2, ROW_H - 2, BLACK); c.fillRect(0, y, 8, ROW_H, BLACK); }
+  if (inverted) c.fillRect(0, y, w, h, BLACK);
+  else if (cursor) { c.drawRect(0, y, w, h, BLACK); c.drawRect(1, y + 1, w - 2, h - 2, BLACK); c.fillRect(0, y, 8, h, BLACK); }
   c.setTextColor(ink);
   c.setFont(&FreeSansBold12pt7b);
-  if (keys) printKeys(c, name, 18, y + 23, 190, ink);
-  else printText(c, name, 18, y + 24, 16, ink);
+  const bool cap = i < (int)rowKeys_.size() && !keys;   // a row that only explains keys has nothing to pick
+  if (cap) { printKeys(c, "[" + rowKeys_[i] + "]", 18, base + 23, 0, ink); c.setFont(&FreeSansBold12pt7b); }
+  if (keys) printKeys(c, name, 18, base + 23, 190, ink);
+  else printText(c, name, cap ? 70 : 18, base + 24, 16, ink);
   c.setFont(&FreeSans12pt7b);
-  c.setCursor(w - 14 - textWidth(c, value), y + 24);
+  c.setCursor(w - 14 - textWidth(c, value), base + 24);
   c.print(value);
   if (bar >= 0) {   // 0..1000: how far along its range a value is
-    const int bx = 400, bw = 150, by = y + 12, bh = 10;
+    const int bx = 400, bw = 150, by = base + 12, bh = 10;
     c.drawRect(bx, by, bw, bh, ink);
     c.fillRect(bx, by, (long)bw * bar / 1000, bh, ink);
     (void)paper;
   }
 }
 
+// The tabs along the top, the open one inverted, and the bar at the foot.
+void Ui::renderTabs() {
+  GFXcanvas1& c = panel_->canvas;
+  const int on = tabOf(cur_), w = W / tabs_.size();
+  for (int i = 0; i < (int)tabs_.size(); i++) {
+    if (i == on) c.fillRect(i * w, 0, w, BAR_H, BLACK);
+    else if (i && i != on + 1) c.drawFastVLine(i * w, 0, BAR_H, BLACK);
+    c.setTextColor(i == on ? WHITE : BLACK);
+    c.setFont(&FreeSansBold12pt7b);
+    printText(c, nodes_[tabs_[i]].name, i * w + 14, 24, 16, i == on ? WHITE : BLACK);
+  }
+  c.drawFastHLine(0, BAR_H - 1, W, BLACK);
+  c.fillRect(0, H - FOOT_H, W, FOOT_H, BLACK);
+  c.setTextColor(WHITE);
+  c.setFont(&FreeSans12pt7b);
+  const int right = W - 12 - textWidth(c, bar_);
+  c.setCursor(right, H - 10);
+  c.print(bar_);
+  c.setFont(&FreeSansBold12pt7b);
+  String left = barLeft_;
+  while (left.length() && 12 + textWidth(c, left) > right - 16) left.remove(left.length() - 1);
+  printText(c, left, 12, H - 10, 16, WHITE);
+}
+
 void Ui::renderTitle(Node& n) {
   GFXcanvas1& c = panel_->canvas;
+  if (tabs_.size()) {
+    if (n.parent < 0) return;
+    String path = n.name;
+    for (int p = n.parent; p >= 0 && nodes_[p].parent >= 0; p = nodes_[p].parent) path = nodes_[p].name + " / " + path;
+    c.setTextColor(BLACK);
+    c.setFont(&FreeSans9pt7b);
+    printText(c, path, 14, BAR_H + 18, 12, BLACK);
+    c.drawFastHLine(0, BAR_H + PATH_H - 1, W, BLACK);
+    return;
+  }
   c.fillRect(0, 0, W, BAR_H, BLACK);
   c.setTextColor(WHITE);
   c.setFont(&FreeSansBold12pt7b);
@@ -353,21 +429,21 @@ void Ui::renderMenu(Node& n) {
   for (int i = 0; i < ROWS && n.top + i < count; i++) {
     int k = n.top + i;
     bool cursor = k == n.cursor;
-    if (n.kind == 'l') { row(i, n.items[k], k == n.sel ? "current" : "", -1, cursor, false, n.keys); continue; }
+    if (n.kind == 'l') { row(n, i, n.items[k], k == n.sel ? "current" : "", -1, cursor, false, n.keys); continue; }
     Node& kid = nodes_[n.kids[k]];
     String value = kid.text;
     int bar = -1;
-    if (kid.kind == 'm' || kid.kind == 'p' || kid.kind == 'g') value = ">";
+    if (kid.kind == 'm' || kid.kind == 'p' || kid.kind == 'g') value = kid.text.length() ? kid.text + "  >" : String(">");
     else if (kid.kind == 'l') value = kid.sel >= 0 && kid.sel < (int)kid.items.size() ? kid.items[kid.sel] : String(">");
     else if (kid.kind == 'v' && kid.max > 1) bar = 1000L * kid.value / kid.max;
-    row(i, kid.name, value, bar, cursor, cursor && editing_);
+    row(n, i, kid.name, value, bar, cursor, cursor && editing_);
   }
   if (count > ROWS) {   // where the window is in the list
-    int track = ROWS * ROW_H, th = max(12, track * ROWS / count), ty = BAR_H + (long)(track - th) * n.top / (count - ROWS);
-    c.drawFastVLine(W - 5, BAR_H, track, BLACK);
+    int y0 = rowsTop(n), track = ROWS * rowHeight(n), th = max(12, track * ROWS / count), ty = y0 + (long)(track - th) * n.top / (count - ROWS);
+    c.drawFastVLine(W - 5, y0, track, BLACK);
     c.fillRect(W - 8, ty, 7, th, BLACK);
   }
-  if (!count) { c.setTextColor(BLACK); c.setCursor(18, BAR_H + 24); c.print("(empty)"); }
+  if (!count) { c.setTextColor(BLACK); c.setFont(&FreeSans12pt7b); c.setCursor(18, rowsTop(n) + 24); c.print("(empty)"); }
 }
 
 // Cells of name, text and bar; the selected one inverted.
@@ -428,7 +504,8 @@ void Ui::render() {
   if (n.kind == 'p') renderPage(n);
   else if (n.kind == 'g') renderGrid(n);
   else renderMenu(n);
-  if (n.kind != 'p' && hint().length()) {
+  if (tabs_.size()) renderTabs();
+  else if (n.kind != 'p' && hint().length()) {
     c.drawFastHLine(0, H - HINT_H + 2, W, BLACK);
     printKeys(c, hint(), 12, H - 10, 190, BLACK);
   }

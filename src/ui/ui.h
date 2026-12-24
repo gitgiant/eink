@@ -31,11 +31,18 @@
 //                                                   says another part follows (a long list comes
 //                                                   in several messages)
 //   {"t":"go","id":9}                               open a node (its parent is where Back goes)
-//   {"t":"bar","x":"Ch 3  120 bpm"}                 the text at the right of the title bar
+//   {"t":"bar","x":"Ch 3  120 bpm"}                 the text at the right of the title bar ("l": see "tabs")
 //   {"t":"hint","k":"m","x":"[Enter] choose"}       a line at the foot of the screen, written as with "keys",
 //                                                   while a menu ("m"), list ("l") or grid ("g") is open, or
 //                                                   a menu's value is being turned ("e"). Without one the
 //                                                   rows use that space.
+//   {"t":"tabs","ids":[2,3],"keys":["M1","M2"]}     these menus are tabs: their names stand along the top of
+//                                                   every screen, menus show as many rows as there are "keys",
+//                                                   each row with its key cap, and the bar is at the foot with
+//                                                   "l" of "bar" at its left. A menu row's text stands before
+//                                                   its >. Send it before "ready".
+//   {"t":"tab","i":0}                               open a tab; if it is open, go back a level (from its top: home)
+//   {"t":"pick","i":0}                              choose that row of those on the screen; a value being turned: done
 //   {"t":"key","k":"up"}                            press a key (up, down, ok, menu, back)
 //   {"t":"shot"}                                    send what is on the panel (channel 254, then shot_end)
 // Terminal to host:
@@ -92,7 +99,9 @@ class Ui {
   std::vector<Node> nodes_;
   bool ready_ = false, dirty_ = true, editing_ = false, shot_ = false;
   int cur_ = -1, home_ = -1, menu_ = -1;   // node indexes
-  String bar_;
+  String bar_, barLeft_;
+  std::vector<int> tabs_;                  // node indexes of the menus along the top
+  std::vector<String> rowKeys_;            // with tabs: the key cap of each row
   String hints_[4];                        // for HINTS in ui.cpp
   uint32_t lastActivity_ = 0, lastHello_ = 0;
 
@@ -102,6 +111,9 @@ class Ui {
   void open(int index);
   void change(Node& n, int by, int repeat);
   void activate(int index);
+  void openTab(int i);
+  void pick(int i);
+  int tabOf(int index) const;              // which tab a node is in, -1 for none
   const String& hint() const;              // for what is open now, "" for none
   int rows(const Node& n) const;           // how many of its rows fit
   void keepInView(Node& n);
@@ -110,9 +122,12 @@ class Ui {
   void renderPage(Node& n);
   void renderGrid(Node& n);
   void renderTitle(Node& n);
+  void renderTabs();
+  int rowsTop(const Node& n) const;        // where the first row starts
+  int rowHeight(const Node& n) const;
   void sayCursor();
   void setEditing(bool on);
-  void row(int i, const String& name, const String& value, int bar, bool cursor, bool inverted, bool keys = false);
+  void row(const Node& n, int i, const String& name, const String& value, int bar, bool cursor, bool inverted, bool keys = false);
   void sendShot();
 };
 
