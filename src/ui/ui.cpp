@@ -370,13 +370,16 @@ static void glow(GFXcanvas1& c, int x, int y, int w, int h, int from, int to) {
   for (int r = y; r < y + 3; r++) load(r);
   for (int j = y; j < y1; j++) {
     load(j + 3);
+    uint8_t paper[W / 8];   // a bit is off where one of the seven rows has ink
+    memset(paper, 0xFF, B);
+    for (int r = max(j - 3, y); r <= min(j + 3, y1 - 1); r++)
+      for (int k = x >> 3; k <= (x1 - 1) >> 3; k++) paper[k] &= rows[r % 7][k];
     uint8_t* line = c.getBuffer() + j * B;
-    for (int i = x; i < x1; i++) {
-      if (from + (to - from) * (i - x) / w <= DOTS[j & 7][i & 7]) continue;
-      bool clear = true;
-      for (int r = max(j - 3, y); clear && r <= min(j + 3, y1 - 1); r++)
-        for (int k = max(i - 3, x); clear && k <= min(i + 3, x1 - 1); k++) clear = rows[r % 7][k >> 3] & 0x80 >> (k & 7);
-      if (clear) line[i >> 3] &= ~(0x80 >> (i & 7));
+    int ink = x - 9;        // the last column with ink, up to 3 to the right
+    for (int i = x - 3; i < x1; i++) {
+      const int k = i + 3;
+      if (k < x1 && !(paper[k >> 3] & 0x80 >> (k & 7))) ink = k;
+      if (i >= x && ink < i - 3 && from + (to - from) * (i - x) / w > DOTS[j & 7][i & 7]) line[i >> 3] &= ~(0x80 >> (i & 7));
     }
   }
 }
