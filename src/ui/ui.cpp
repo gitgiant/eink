@@ -136,6 +136,7 @@ void Ui::onMessage(const uint8_t* data, int len) {
     if (i < 0) return;
     nodes_[i].dial = d["dial"] | -1;
     nodes_[i].ok = d["ok"] | -1;
+    nodes_[i].full = d["full"] | 0;
   } else if (!strcmp(t, "pic")) {
     const int i = find(d["id"] | -1);
     if (i < 0) return;
@@ -144,8 +145,10 @@ void Ui::onMessage(const uint8_t* data, int len) {
     set(nodes_[i].picH, (int)constrain(d["h"] | 0, 0, H - y));
     set(nodes_[i].pic, (int)constrain(d["n"] | 0, 0, PICTURES - 1));
   } else if (!strcmp(t, "bar")) {
+    const bool was = dirty_;
     set(bar_, String(d["x"] | ""));
     set(barLeft_, String(d["l"] | ""));
+    if (cur_ >= 0 && nodes_[cur_].full) dirty_ = was;   // not seen there
   } else if (!strcmp(t, "tabs")) {
     tabs_.clear(); rowKeys_.clear();
     for (JsonVariant id : d["ids"].as<JsonArray>()) { const int i = find(id | -1); if (i >= 0) tabs_.push_back(i); }
@@ -697,7 +700,7 @@ void Ui::render() {
   else if (n.kind == 'g') renderGrid(n);
   else if (n.kind == 'd') renderDesk(n);
   else renderMenu(n);
-  if (tabs_.size()) renderTabs();
+  if (tabs_.size()) { if (!n.full) renderTabs(); }
   else if (n.kind != 'p' && hint().length()) {
     c.drawFastHLine(0, H - HINT_H + 2, W, BLACK);
     printKeys(c, hint(), 12, H - 10, 190, BLACK);

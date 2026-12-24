@@ -24,7 +24,8 @@
 //        with x on it, and what follows a | starts at a second column.
 //        Any text may hold the symbols ○ △ □ ✕ (as on some key caps).
 //   {"t":"page","id":1,"dial":11,"ok":12}           on that page the dial turns value 11 and the
-//                                                   press triggers node 12
+//                                                   press triggers node 12. "full":1: the page has the whole
+//                                                   screen, without the tabs and the bar at the foot
 //   {"t":"pic","id":1,"y":132,"h":104,"n":0}        that page has the terminal's own picture (Ui::picture, "n": which)
 //                                                   in those rows, over what is there; "h":0: no picture. A desk
 //                                                   with one is all picture: its host needs no "d", but gets its keys
@@ -91,6 +92,7 @@ struct Node {
   int px = 0, py = 0, font = 1;   // on a page
   int cols = 3;                   // of a grid
   int dial = -1, ok = -1;         // of a page
+  bool full = false;              // a page without the tabs and the foot
   std::vector<String> items;      // of a list
   int sel = -1;
   bool keys = false;              // its text explains buttons: [x] is a key cap
