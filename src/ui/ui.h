@@ -104,6 +104,7 @@ class Picture {
  public:
   virtual bool fresh() = 0;                             // it has changed since it was last drawn
   virtual void draw(GFXcanvas1& c, int y, int h) = 0;   // fills those rows, all their width
+  virtual bool under() const { return false; }          // the page's texts go over it, with a clear rim
 };
 
 class Ui {

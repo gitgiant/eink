@@ -632,6 +632,25 @@ void Ui::renderDesk(Node& n) {
   }
 }
 
+// Puts texts over a picture: `text` has them alone, as the canvas had them before the picture was drawn on it. A rim of
+// 4 pixels around them is cleared.
+static void overlay(GFXcanvas1& c, const uint8_t* text, int y0, int h) {
+  static const int R = 4, SIDE[R + 1] = {4, 4, 3, 3, 1}, B = W / 8;   // how far the rim goes sideways, by rows up or down
+  for (int y = y0; y < y0 + h; y++) {
+    uint8_t* to = c.getBuffer() + y * B;
+    for (int r = max(y - R, y0); r <= min(y + R, y0 + h - 1); r++) {
+      const uint8_t* t = text + (r - y0) * B;
+      const int side = SIDE[abs(r - y)];
+      for (int i = 0; i < B; i++) {
+        const uint32_t ink = (i ? (uint8_t)~t[i - 1] : 0) << 16 | (uint8_t)~t[i] << 8 | (i + 1 < B ? (uint8_t)~t[i + 1] : 0);
+        if (ink) for (int s = -side; s <= side; s++) to[i] |= ink >> (8 + s);
+      }
+    }
+    const uint8_t* own = text + (y - y0) * B;
+    for (int i = 0; i < B; i++) to[i] &= own[i];
+  }
+}
+
 void Ui::renderPage(Node& n) {
   GFXcanvas1& c = panel_->canvas;
   c.setTextColor(BLACK);
@@ -642,7 +661,14 @@ void Ui::renderPage(Node& n) {
     c.setCursor(kid.px, kid.py);
     c.print(kid.kind == 't' || kid.name.isEmpty() ? kid.text : kid.name + "  " + kid.text);
   }
-  if (picture_ && n.picH) picture_->draw(c, n.picY, n.picH);
+  Picture* p = picture_;   // a program may change it at any time
+  if (!p || !n.picH) return;
+  static uint8_t* texts = nullptr;
+  if (p->under() && !texts) texts = (uint8_t*)malloc(Panel::BYTES);
+  const bool over = p->under() && texts;
+  if (over) memcpy(texts, c.getBuffer() + n.picY * (W / 8), n.picH * (W / 8));
+  p->draw(c, n.picY, n.picH);
+  if (over) overlay(c, texts, n.picY, n.picH);
 }
 
 void Ui::render() {
