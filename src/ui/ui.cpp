@@ -18,6 +18,10 @@ const uint32_t FULL_IDLE_MS = 4000;   // and only once the user has been still t
 // updates, and warns of ghosts that stay for good, so there is still an end to it.
 const int TRAILS_FULL_AFTER = 200;
 const uint32_t TRAILS_FULL_MS = 3600000;
+// A picture that moves has the panel refresh all the time. A pause after each refresh lets a key be seen sooner, and
+// the full refresh waits until the picture rests, though not for ever.
+const uint32_t PICTURE_PAUSE_MS = 200, PICTURE_REST_MS = 4000;
+const int PICTURE_FULL_AFTER = 400;
 static const GFXfont* const FONTS[] = {&FreeSans9pt7b, &FreeSansBold12pt7b, &FreeSansBold18pt7b, &FreeSansBold24pt7b};
 
 void Ui::begin(Panel& panel, Link& link, Keys& keys, Link* second) {
@@ -132,6 +136,12 @@ void Ui::onMessage(const uint8_t* data, int len) {
     if (i < 0) return;
     nodes_[i].dial = d["dial"] | -1;
     nodes_[i].ok = d["ok"] | -1;
+  } else if (!strcmp(t, "pic")) {
+    const int i = find(d["id"] | -1);
+    if (i < 0) return;
+    const int y = constrain(d["y"] | 0, 0, H);
+    set(nodes_[i].picY, y);
+    set(nodes_[i].picH, (int)constrain(d["h"] | 0, 0, H - y));
   } else if (!strcmp(t, "bar")) {
     set(bar_, String(d["x"] | ""));
     set(barLeft_, String(d["l"] | ""));
@@ -632,6 +642,7 @@ void Ui::renderPage(Node& n) {
     c.setCursor(kid.px, kid.py);
     c.print(kid.kind == 't' || kid.name.isEmpty() ? kid.text : kid.name + "  " + kid.text);
   }
+  if (picture_ && n.picH) picture_->draw(c, n.picY, n.picH);
 }
 
 void Ui::render() {
@@ -682,14 +693,17 @@ void Ui::tick() {
     sendJson(link_, d);
     if (other_) sendJson(other_, d);   // whichever link has a host on it
   }
+  if (pictureShown() && picture_->fresh() && now - lastShow_ >= PICTURE_PAUSE_MS) { dirty_ = true; lastPicture_ = now; }
   const int partials = panel_->partials();
-  const bool due = trails_ ? partials >= TRAILS_FULL_AFTER || (partials && now - lastFull_ > TRAILS_FULL_MS) : partials >= FULL_AFTER;
+  const bool moving = pictureShown() && lastPicture_ && now - lastPicture_ < PICTURE_REST_MS && partials < PICTURE_FULL_AFTER;
+  const bool due = !moving && (trails_ ? partials >= TRAILS_FULL_AFTER || (partials && now - lastFull_ > TRAILS_FULL_MS) : partials >= FULL_AFTER);
   bool full = panel_->turned() || wipe_ || (!dirty_ && due && now - lastActivity_ > FULL_IDLE_MS);
   if (dirty_ || full) {
     dirty_ = false;
     if (full) { wipe_ = false; lastFull_ = now; }
     render();
     uint32_t ms = panel_->show(full);
+    lastShow_ = millis();
     if (ms) {
       JsonDocument d;
       d["t"] = "drawn"; d["ms"] = ms; d["full"] = full ? 1 : 0; d["n"] = panel_->partials();

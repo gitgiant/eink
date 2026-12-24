@@ -25,6 +25,8 @@
 //        Any text may hold the symbols ○ △ □ ✕ (as on some key caps).
 //   {"t":"page","id":1,"dial":11,"ok":12}           on that page the dial turns value 11 and the
 //                                                   press triggers node 12
+//   {"t":"pic","id":1,"y":132,"h":104}              that page has the terminal's own picture (Ui::picture) in
+//                                                   those rows, over what is there; "h":0: no picture
 //   {"t":"ready","home":1,"menu":2}                 the tree is complete: show `home`
 //   {"t":"v","id":7,"v":121,"x":"1.3 kHz"}          a value (and its text) changed; "x" alone for a text;
 //                                                   "n" renames the node (a menu's or list's title),
@@ -92,8 +94,16 @@ struct Node {
   int sel = -1;
   bool keys = false;              // its text explains buttons: [x] is a key cap
   bool stay = false;              // a list that stays open when an item is picked
+  int picY = 0, picH = 0;         // of a page: the rows of the picture
   int cursor = 0, top = 0;        // where the user is in a menu or list
   std::vector<int> kids;          // indexes into the node table
+};
+
+// A moving picture that the terminal's program draws itself, on a page that a host gives room ("pic").
+class Picture {
+ public:
+  virtual bool fresh() = 0;                             // it has changed since it was last drawn
+  virtual void draw(GFXcanvas1& c, int y, int h) = 0;   // fills those rows, all their width
 };
 
 class Ui {
@@ -109,12 +119,16 @@ class Ui {
   // May be called from another task.
   void trails(bool on) { if (trails_ && !on) wipe_ = true; trails_ = on; }
   bool trails() const { return trails_; }
+  void picture(Picture* p) { picture_ = p; }
+  bool pictureShown() const { return picture_ && ready_ && cur_ >= 0 && nodes_[cur_].picH > 0; }
 
  private:
   Panel* panel_ = nullptr;
   Link* link_ = nullptr;
   Link* other_ = nullptr;
   Keys* keys_ = nullptr;
+  Picture* picture_ = nullptr;
+  uint32_t lastShow_ = 0, lastPicture_ = 0;
   std::vector<Node> nodes_;
   bool ready_ = false, dirty_ = true, editing_ = false, shot_ = false;
   int cur_ = -1, home_ = -1, menu_ = -1;   // node indexes
