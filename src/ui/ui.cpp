@@ -142,6 +142,7 @@ void Ui::onMessage(const uint8_t* data, int len) {
     const int y = constrain(d["y"] | 0, 0, H);
     set(nodes_[i].picY, y);
     set(nodes_[i].picH, (int)constrain(d["h"] | 0, 0, H - y));
+    set(nodes_[i].pic, (int)constrain(d["n"] | 0, 0, PICTURES - 1));
   } else if (!strcmp(t, "bar")) {
     set(bar_, String(d["x"] | ""));
     set(barLeft_, String(d["l"] | ""));
@@ -355,9 +356,15 @@ static int textWidth(GFXcanvas1& c, const String& s) {
   c.getTextBounds(s, 0, 0, &x, &y, &w, &h);
   return w + x;
 }
+static const char* const SYMBOLS[] = {"○", "△", "□", "✕"};
+// The same for text that may hold symbols, `size` high.
+static int symbolsWidth(GFXcanvas1& c, String s, int size) {
+  int symbols = 0;
+  for (const char* one : SYMBOLS) for (int at; (at = s.indexOf(one)) >= 0; symbols++) s = s.substring(0, at) + s.substring(at + 3);
+  return textWidth(c, s) + symbols * (size + 4);
+}
 
 // The symbols the fonts do not have, `size` high, standing on the baseline y. Returns the width.
-static const char* const SYMBOLS[] = {"○", "△", "□", "✕"};
 static int symbol(GFXcanvas1& c, int which, int x, int y, int size, uint16_t ink) {
   const int r = size / 2, top = y - size, right = x + size;
   for (int i = 0; i < 2; i++) {   // two pixels thick
@@ -471,8 +478,8 @@ void Ui::renderTabs() {
   const int right = W - 12 - textWidth(c, bar_);
   c.setFont(&FreeSansBold12pt7b);
   String left = barLeft_;
-  while (left.length() && 12 + textWidth(c, left) > right - 16) left.remove(left.length() - 1);
-  shade(c, H - FOOT_H, FOOT_H, 12 + textWidth(c, left) + 14, right - 14);
+  while (left.length() && 12 + symbolsWidth(c, left, 16) > right - 16) left.remove(left.length() - 1);
+  shade(c, H - FOOT_H, FOOT_H, 12 + symbolsWidth(c, left, 16) + 14, right - 14);
   c.setTextColor(WHITE);
   printText(c, left, 12, H - 10, 16, WHITE);
   c.setFont(&FreeSans12pt7b);
@@ -552,6 +559,7 @@ void Ui::renderGrid(Node& n) {
 
 void Ui::renderDesk(Node& n) {
   GFXcanvas1& c = panel_->canvas;
+  if (n.picH) { if (Picture* p = pictures_[n.pic]) p->draw(c, n.picY, n.picH); return; }
   JsonDocument d;
   if (deserializeJson(d, n.text)) return;
   const int top = BAR_H, high = H - FOOT_H - BAR_H;
@@ -661,7 +669,7 @@ void Ui::renderPage(Node& n) {
     c.setCursor(kid.px, kid.py);
     c.print(kid.kind == 't' || kid.name.isEmpty() ? kid.text : kid.name + "  " + kid.text);
   }
-  Picture* p = picture_;   // a program may change it at any time
+  Picture* p = pictures_[n.pic];   // a program may change it at any time
   if (!p || !n.picH) return;
   static uint8_t* texts = nullptr;
   if (p->under() && !texts) texts = (uint8_t*)malloc(Panel::BYTES);
@@ -719,17 +727,20 @@ void Ui::tick() {
     sendJson(link_, d);
     if (other_) sendJson(other_, d);   // whichever link has a host on it
   }
-  if (pictureShown() && picture_->fresh() && now - lastShow_ >= PICTURE_PAUSE_MS) { dirty_ = true; lastPicture_ = now; }
+  const int pic = cur_ >= 0 ? nodes_[cur_].pic : 0;
+  if (pictureShown(pic) && pictures_[pic]->fresh() && now - lastShow_ >= PICTURE_PAUSE_MS) { dirty_ = true; lastPicture_ = now; }
   const int partials = panel_->partials();
-  const bool moving = pictureShown() && lastPicture_ && now - lastPicture_ < PICTURE_REST_MS && partials < PICTURE_FULL_AFTER;
+  const bool moving = pictureShown(pic) && lastPicture_ && now - lastPicture_ < PICTURE_REST_MS && partials < PICTURE_FULL_AFTER;
   const bool due = !moving && (trails_ ? partials >= TRAILS_FULL_AFTER || (partials && now - lastFull_ > TRAILS_FULL_MS) : partials >= FULL_AFTER);
   bool full = panel_->turned() || wipe_ || (!dirty_ && due && now - lastActivity_ > FULL_IDLE_MS);
   if (dirty_ || full) {
     dirty_ = false;
     if (full) { wipe_ = false; lastFull_ = now; }
+    const uint32_t from = millis();
     render();
     uint32_t ms = panel_->show(full);
     lastShow_ = millis();
+    if (ms && !full) refreshMs_ = lastShow_ - from;
     if (ms) {
       JsonDocument d;
       d["t"] = "drawn"; d["ms"] = ms; d["full"] = full ? 1 : 0; d["n"] = panel_->partials();
