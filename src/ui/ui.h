@@ -47,7 +47,9 @@
 //                                                   a menu's value is being turned ("e"). Without one the
 //                                                   rows use that space.
 //   {"t":"tabs","ids":[2,3],"keys":["M1","M2"]}     these menus are tabs: their names stand along the top of
-//                                                   every screen, menus show as many rows as there are "keys",
+//                                                   every screen, in the open one the name of the
+//                                                   menu below it (after the tab's symbol, if its
+//                                                   name starts with one); menus show as many rows as there are "keys",
 //                                                   each row with its key cap, and the bar is at the foot with
 //                                                   "l" of "bar" at its left. A menu row's text stands before
 //                                                   its >. Send it before "ready".
@@ -136,7 +138,6 @@ class Ui {
   void renderTabs();
   void renderDesk(Node& n);
   void deskKey(const char* key, int i = 0);
-  int rowsTop(const Node& n) const;        // where the first row starts
   int rowHeight(const Node& n) const;
   void sayCursor();
   void setEditing(bool on);

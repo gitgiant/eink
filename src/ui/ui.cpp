@@ -10,7 +10,7 @@
 namespace eink {
 
 const int BAR_H = 34, ROW_H = 34, HINT_H = ROW_H;
-const int FOOT_H = 34, PATH_H = 26;    // with tabs: the bar at the foot, and where a menu below a tab says what it is
+const int FOOT_H = 34;                 // with tabs: the bar at the foot
 const char HINTS[] = "mlge";           // what is open: a menu, a list, a grid, a value being turned
 const int FULL_AFTER = 30;            // partial updates before a full refresh is due
 const uint32_t FULL_IDLE_MS = 4000;   // and only once the user has been still this long
@@ -311,8 +311,7 @@ int Ui::rows(const Node& n) const {
   return (H - BAR_H - (at && hints_[at - HINTS].length() ? HINT_H : 0)) / ROW_H;
 }
 
-int Ui::rowsTop(const Node& n) const { return BAR_H + (tabs_.size() && n.parent >= 0 ? PATH_H : 0); }
-int Ui::rowHeight(const Node& n) const { return tabs_.size() ? (H - FOOT_H - rowsTop(n)) / rows(n) : ROW_H; }
+int Ui::rowHeight(const Node& n) const { return tabs_.size() ? (H - FOOT_H - BAR_H) / rows(n) : ROW_H; }
 
 void Ui::keepInView(Node& n) {
   if (n.cursor < n.top) n.top = n.cursor;
@@ -378,7 +377,7 @@ static void printKeys(GFXcanvas1& c, const String& s, int x, int y, int column, 
 
 void Ui::row(const Node& n, int i, const String& name, const String& value, int bar, bool cursor, bool inverted, bool keys) {
   GFXcanvas1& c = panel_->canvas;
-  const int h = rowHeight(n), y = rowsTop(n) + i * h, w = W - 12, base = y + (h - ROW_H) / 2;   // base: as if it were ROW_H high
+  const int h = rowHeight(n), y = BAR_H + i * h, w = W - 12, base = y + (h - ROW_H) / 2;   // base: as if it were ROW_H high
   uint16_t ink = inverted ? WHITE : BLACK, paper = inverted ? BLACK : WHITE;
   if (inverted) c.fillRect(0, y, w, h, BLACK);
   else if (cursor) { c.drawRect(0, y, w, h, BLACK); c.drawRect(1, y + 1, w - 2, h - 2, BLACK); c.fillRect(0, y, 8, h, BLACK); }
@@ -399,16 +398,29 @@ void Ui::row(const Node& n, int i, const String& name, const String& value, int 
   }
 }
 
-// The tabs along the top, the open one inverted, and the bar at the foot.
+// The tabs along the top, the open one inverted and with the name of the menu open below it, and the bar at the foot.
 void Ui::renderTabs() {
   GFXcanvas1& c = panel_->canvas;
   const int on = tabOf(cur_), w = W / tabs_.size();
   for (int i = 0; i < (int)tabs_.size(); i++) {
     if (i == on) c.fillRect(i * w, 0, w, BAR_H, BLACK);
     else if (i && i != on + 1) c.drawFastVLine(i * w, 0, BAR_H, BLACK);
-    c.setTextColor(i == on ? WHITE : BLACK);
+    const uint16_t ink = i == on ? WHITE : BLACK;
+    const String& tab = nodes_[tabs_[i]].name;
+    c.setTextColor(ink);
     c.setFont(&FreeSansBold12pt7b);
-    printText(c, nodes_[tabs_[i]].name, i * w + 14, 24, 16, i == on ? WHITE : BLACK);
+    if (i != on || cur_ == tabs_[i]) { printText(c, tab, i * w + 14, 24, 16, ink); continue; }
+    // The tab's symbol stays, if its name starts with one; the menu's name takes the largest type that fits.
+    int x = i * w + 14;
+    if (tab.length() && (uint8_t)tab[0] >= 0x80) x = printText(c, tab.substring(0, tab.indexOf(' ') + 1), x, 24, 16, ink);
+    const int room = (i + 1) * w - 6 - x;
+    String name = nodes_[cur_].name;
+    for (const GFXfont* f : {&FreeSansBold12pt7b, &FreeSansBold9pt7b, &FreeSans9pt7b}) {
+      c.setFont(f);
+      if (textWidth(c, name) <= room) break;
+    }
+    while (name.length() && textWidth(c, name) > room) name.remove(name.length() - 1);
+    printText(c, name, x, 24, 16, ink);
   }
   c.drawFastHLine(0, BAR_H - 1, W, BLACK);
   c.fillRect(0, H - FOOT_H, W, FOOT_H, BLACK);
@@ -425,16 +437,7 @@ void Ui::renderTabs() {
 
 void Ui::renderTitle(Node& n) {
   GFXcanvas1& c = panel_->canvas;
-  if (tabs_.size()) {
-    if (n.parent < 0) return;
-    String path = n.name;
-    for (int p = n.parent; p >= 0 && nodes_[p].parent >= 0; p = nodes_[p].parent) path = nodes_[p].name + " / " + path;
-    c.setTextColor(BLACK);
-    c.setFont(&FreeSans9pt7b);
-    printText(c, path, 14, BAR_H + 18, 12, BLACK);
-    c.drawFastHLine(0, BAR_H + PATH_H - 1, W, BLACK);
-    return;
-  }
+  if (tabs_.size()) return;   // renderTabs() says it
   c.fillRect(0, 0, W, BAR_H, BLACK);
   c.setTextColor(WHITE);
   c.setFont(&FreeSansBold12pt7b);
@@ -465,11 +468,11 @@ void Ui::renderMenu(Node& n) {
     row(n, i, kid.name, value, bar, cursor, cursor && editing_);
   }
   if (count > ROWS) {   // where the window is in the list
-    int y0 = rowsTop(n), track = ROWS * rowHeight(n), th = max(12, track * ROWS / count), ty = y0 + (long)(track - th) * n.top / (count - ROWS);
+    int y0 = BAR_H, track = ROWS * rowHeight(n), th = max(12, track * ROWS / count), ty = y0 + (long)(track - th) * n.top / (count - ROWS);
     c.drawFastVLine(W - 5, y0, track, BLACK);
     c.fillRect(W - 8, ty, 7, th, BLACK);
   }
-  if (!count) { c.setTextColor(BLACK); c.setFont(&FreeSans12pt7b); c.setCursor(18, rowsTop(n) + 24); c.print("(empty)"); }
+  if (!count) { c.setTextColor(BLACK); c.setFont(&FreeSans12pt7b); c.setCursor(18, BAR_H + 24); c.print("(empty)"); }
 }
 
 // Cells of name, text and bar; the selected one inverted.
