@@ -14,6 +14,8 @@ const int FOOT_H = 34;                 // with tabs: the bar at the foot
 const char HINTS[] = "mlge";           // what is open: a menu, a list, a grid, a value being turned
 const int FULL_AFTER = 30;            // partial updates before a full refresh is due
 const uint32_t FULL_IDLE_MS = 4000;   // and only once the user has been still this long
+const int TIDY_AFTER = 5;             // with nobody there and nothing moving, after fewer
+const uint32_t TIDY_IDLE_MS = 90000, TIDY_STILL_MS = 20000;
 // With trails the ghosts of old pictures are wanted. But the panel's maker asks for a full refresh every 5 partial
 // updates, and warns of ghosts that stay for good, so there is still an end to it.
 const int TRAILS_FULL_AFTER = 200;
@@ -354,6 +356,31 @@ void Ui::keepInView(Node& n) {
 
 // ---- drawing ----
 
+static const uint8_t DOTS[8][8] = {   // ordered dither (Bayer)
+    {0, 32, 8, 40, 2, 34, 10, 42},  {48, 16, 56, 24, 50, 18, 58, 26}, {12, 44, 4, 36, 14, 46, 6, 38},
+    {60, 28, 52, 20, 62, 30, 54, 22}, {3, 35, 11, 43, 1, 33, 9, 41},  {51, 19, 59, 27, 49, 17, 57, 25},
+    {15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21}};
+
+// What is picked: grey dots behind what stands there already, from `from` 64ths of ink at the left to `to` at the right,
+// with a clear rim of 3 pixels around everything drawn.
+static void glow(GFXcanvas1& c, int x, int y, int w, int h, int from, int to) {
+  const int B = W / 8, x1 = min(x + w, W), y1 = min(y + h, H);
+  static uint8_t rows[7][W / 8];   // the rows as they were, three above to three below
+  auto load = [&](int r) { if (r >= y && r < y1) memcpy(rows[r % 7], c.getBuffer() + r * B, B); };
+  for (int r = y; r < y + 3; r++) load(r);
+  for (int j = y; j < y1; j++) {
+    load(j + 3);
+    uint8_t* line = c.getBuffer() + j * B;
+    for (int i = x; i < x1; i++) {
+      if (from + (to - from) * (i - x) / w <= DOTS[j & 7][i & 7]) continue;
+      bool clear = true;
+      for (int r = max(j - 3, y); clear && r <= min(j + 3, y1 - 1); r++)
+        for (int k = max(i - 3, x); clear && k <= min(i + 3, x1 - 1); k++) clear = rows[r % 7][k >> 3] & 0x80 >> (k & 7);
+      if (clear) line[i >> 3] &= ~(0x80 >> (i & 7));
+    }
+  }
+}
+
 static int textWidth(GFXcanvas1& c, const String& s) {
   int16_t x, y; uint16_t w, h;
   c.getTextBounds(s, 0, 0, &x, &y, &w, &h);
@@ -418,9 +445,7 @@ static void printKeys(GFXcanvas1& c, const String& s, int x, int y, int column, 
 void Ui::row(const Node& n, int i, const String& name, const String& value, int bar, bool cursor, bool inverted, bool keys) {
   GFXcanvas1& c = panel_->canvas;
   const int h = rowHeight(n), y = BAR_H + i * h, w = W - 12, base = y + (h - ROW_H) / 2;   // base: as if it were ROW_H high
-  uint16_t ink = inverted ? WHITE : BLACK, paper = inverted ? BLACK : WHITE;
-  if (inverted) c.fillRect(0, y, w, h, BLACK);
-  else if (cursor) { c.drawRect(0, y, w, h, BLACK); c.drawRect(1, y + 1, w - 2, h - 2, BLACK); c.fillRect(0, y, 8, h, BLACK); }
+  const uint16_t ink = BLACK;
   c.setTextColor(ink);
   c.setFont(&FreeSansBold12pt7b);
   const bool cap = i < (int)rowKeys_.size() && !keys;   // a row that only explains keys has nothing to pick
@@ -434,17 +459,14 @@ void Ui::row(const Node& n, int i, const String& name, const String& value, int 
     const int bx = 400, bw = 150, by = base + 12, bh = 10;
     c.drawRect(bx, by, bw, bh, ink);
     c.fillRect(bx, by, (long)bw * bar / 1000, bh, ink);
-    (void)paper;
   }
+  if (inverted) { c.drawRect(0, y, w, h, BLACK); c.drawRect(1, y + 1, w - 2, h - 2, BLACK); glow(c, 2, y + 2, w - 4, h - 4, 32, 10); }
+  else if (cursor) { c.fillRect(0, y, 8, h, BLACK); glow(c, 8, y, w - 8, h, 26, 0); }
 }
 
-// The tabs along the top, the open one inverted and with the name of the menu open below it, and the bar at the foot.
+// The tabs along the top, the open one grey and with the name of the menu open below it, and the bar at the foot.
 // A bar across the screen that fades in dots from black (left of x0) to white (right of x1), a line on top.
 static void shade(GFXcanvas1& c, int y, int h, int x0, int x1) {
-  static const uint8_t DOTS[8][8] = {   // ordered dither (Bayer)
-      {0, 32, 8, 40, 2, 34, 10, 42},  {48, 16, 56, 24, 50, 18, 58, 26}, {12, 44, 4, 36, 14, 46, 6, 38},
-      {60, 28, 52, 20, 62, 30, 54, 22}, {3, 35, 11, 43, 1, 33, 9, 41},  {51, 19, 59, 27, 49, 17, 57, 25},
-      {15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21}};
   if (x1 <= x0) x1 = x0 + 1;
   c.fillRect(0, y, x0, h, BLACK);
   c.fillRect(x1, y, W - x1, h, WHITE);
@@ -457,9 +479,8 @@ void Ui::renderTabs() {
   GFXcanvas1& c = panel_->canvas;
   const int on = tabOf(cur_), w = W / tabs_.size();
   for (int i = 0; i < (int)tabs_.size(); i++) {
-    if (i == on) c.fillRect(i * w, 0, w, BAR_H, BLACK);
-    else if (i && i != on + 1) c.drawFastVLine(i * w, 0, BAR_H, BLACK);
-    const uint16_t ink = i == on ? WHITE : BLACK;
+    if (i) c.drawFastVLine(i * w, 0, BAR_H, BLACK);
+    const uint16_t ink = BLACK;
     const String& tab = nodes_[tabs_[i]].name;
     c.setTextColor(ink);
     c.setFont(&FreeSansBold12pt7b);
@@ -477,6 +498,7 @@ void Ui::renderTabs() {
     printText(c, name, x, 24, 16, ink);
   }
   c.drawFastHLine(0, BAR_H - 1, W, BLACK);
+  if (on >= 0) { glow(c, on * w + 1, 0, w - 1, BAR_H - 1, 32, 8); c.fillRect(on * w, BAR_H - 3, w, 3, BLACK); }
   c.setFont(&FreeSans12pt7b);
   const int right = W - 12 - textWidth(c, bar_);
   c.setFont(&FreeSansBold12pt7b);
@@ -531,7 +553,7 @@ void Ui::renderMenu(Node& n) {
   if (!count) { c.setTextColor(BLACK); c.setFont(&FreeSans12pt7b); c.setCursor(18, BAR_H + 24); c.print("(empty)"); }
 }
 
-// Cells of name, text and bar; the selected one inverted.
+// Cells of name, text and bar; the selected one grey.
 void Ui::renderGrid(Node& n) {
   GFXcanvas1& c = panel_->canvas;
   renderTitle(n);
@@ -541,9 +563,8 @@ void Ui::renderGrid(Node& n) {
     Node& kid = nodes_[n.kids[k]];
     const int x = (k % cols) * cw, y = BAR_H + (k / cols) * ch;
     const bool sel = k == n.value;
-    const uint16_t ink = sel ? WHITE : BLACK;
-    if (sel) c.fillRect(x + 2, y + 2, cw - 4, ch - 4, BLACK);
-    else c.drawRect(x + 2, y + 2, cw - 4, ch - 4, BLACK);
+    const uint16_t ink = BLACK;
+    c.drawRect(x + 2, y + 2, cw - 4, ch - 4, BLACK);
     c.setTextColor(ink);
     c.setFont(&FreeSans9pt7b);
     c.setCursor(x + 10, y + 20);
@@ -556,6 +577,7 @@ void Ui::renderGrid(Node& n) {
       c.drawRect(bx, by, bw, bh, ink);
       c.fillRect(bx, by, (long)bw * constrain(kid.value, 0, kid.max) / kid.max, bh, ink);
     }
+    if (sel) glow(c, x + 3, y + 3, cw - 6, ch - 6, 32, 10);
   }
   if (!count) { c.setTextColor(BLACK); c.setFont(&FreeSansBold12pt7b); c.setCursor(18, BAR_H + 24); c.print("(empty)"); }
 }
@@ -578,15 +600,15 @@ void Ui::renderDesk(Node& n) {
     const String name = k[0] | "", text = k[1] | "";
     const bool on = (k[2] | 0) != 0;
     const int y = top + i * kh;
-    const uint16_t ink = on ? WHITE : BLACK;
-    if (on) c.fillRect(0, y, KW, kh, BLACK);
-    else if (i) c.drawFastHLine(0, y, KW, BLACK);
+    const uint16_t ink = BLACK;
+    if (i) c.drawFastHLine(0, y, KW, BLACK);
     if (name.length() && i < (int)rowKeys_.size()) {
       c.setTextColor(ink);
       printKeys(c, "[" + rowKeys_[i] + "]", 8, y + 31, 0, ink);
       bold(name, 50, y + (text.length() ? 22 : 31), ink);
       if (text.length()) small(text, 50, y + 42, ink);
     }
+    if (on) glow(c, 0, y + 1, KW, kh - 1, 32, 8);
     i++;
   }
 
@@ -595,8 +617,7 @@ void Ui::renderDesk(Node& n) {
   i = 0;
   for (JsonArray r : d["r"].as<JsonArray>()) {
     const int y = top + 3 + i * rh, base = y + (rh + 11) / 2, bar = r[2] | -1;
-    const uint16_t ink = i == at ? WHITE : BLACK;
-    if (i == at) c.fillRect(RX, y, RW, rh - 1, BLACK);
+    const uint16_t ink = BLACK;
     small(r[0] | "", RX + 8, base, ink);
     small(cut(r[1] | "", bar >= 0 ? 122 : 170), RX + 30, base, ink);
     if (bar >= 0) {
@@ -604,6 +625,7 @@ void Ui::renderDesk(Node& n) {
       c.fillRect(RX + 158, base - 9, 70L * min(bar, 1000) / 1000, 8, ink);
     }
     smallRight(r[3] | "", RX + RW - 8, base, ink);
+    if (i == at) { c.fillRect(RX, y, 4, rh - 1, BLACK); glow(c, RX + 4, y, RW - 4, rh - 1, 32, 8); }
     i++;
   }
 
@@ -614,17 +636,18 @@ void Ui::renderDesk(Node& n) {
   for (i = 0; i < slots; i++) {
     const int y = top + 28 + i * sh;
     JsonArray s = d["s"][i];
-    const uint16_t ink = i == slot ? WHITE : BLACK;
-    if (i == slot) c.fillRect(SX, y, SW, sh - 2, BLACK);
-    else c.drawRect(SX, y, SW, sh - 2, BLACK);
-    if (s.isNull()) continue;
+    const uint16_t ink = BLACK;
+    c.drawRect(SX, y, SW, sh - 2, BLACK);
+    auto picked = [&] { if (i == slot) { c.fillRect(SX, y, 5, sh - 2, BLACK); glow(c, SX + 5, y + 1, SW - 6, sh - 4, 32, 8); } };
+    if (s.isNull()) { picked(); continue; }
     const int on = s[0] | 0;
-    if (on < 0) { small(s[1] | "", SX + 28, y + mid - 2, ink); continue; }
+    if (on < 0) { small(s[1] | "", SX + 28, y + mid - 2, ink); picked(); continue; }
     c.drawRect(SX + 8, y + sh / 2 - 6, 11, 11, ink);
     if (on) c.fillRect(SX + 10, y + sh / 2 - 4, 7, 7, ink);
     if (sh >= 26) bold(s[1] | "", SX + 28, y + mid, ink);
     else { c.setTextColor(ink); c.setFont(&FreeSansBold9pt7b); printText(c, s[1] | "", SX + 28, y + mid - 1, 12, ink); }
     smallRight(s[2] | "", SX + SW - 8, y + mid - 1, ink);
+    picked();
     if (i == slot && (d["move"] | 0)) {
       const int ax = SX - 14;
       c.fillTriangle(ax, y + 1, ax - 7, y + 9, ax + 7, y + 9, BLACK);
@@ -634,12 +657,12 @@ void Ui::renderDesk(Node& n) {
   for (i = 0; i < more; i++) {   // lines with a bar under the slots
     const int y = top + 30 + slots * sh + i * MH;
     JsonArray x = d["x"][i];
-    const uint16_t ink = slots + i == slot ? WHITE : BLACK;
-    if (slots + i == slot) c.fillRect(SX, y, SW, MH - 1, BLACK);
+    const uint16_t ink = BLACK;
     small(x[0] | "", SX + 8, y + 15, ink);
     c.drawRect(SX + 110, y + 6, 100, 8, ink);
     c.fillRect(SX + 110, y + 6, 100L * constrain((int)(x[1] | 0), 0, 1000) / 1000, 8, ink);
     smallRight(x[2] | "", SX + SW - 8, y + 15, ink);
+    if (slots + i == slot) { c.fillRect(SX, y, 5, MH - 1, BLACK); glow(c, SX + 5, y, SW - 5, MH - 1, 32, 8); }
   }
 }
 
@@ -734,7 +757,8 @@ void Ui::tick() {
   if (pictureShown(pic) && pictures_[pic]->fresh() && now - lastShow_ >= PICTURE_PAUSE_MS) { dirty_ = true; lastPicture_ = now; }
   const int partials = panel_->partials();
   const bool moving = pictureShown(pic) && lastPicture_ && now - lastPicture_ < PICTURE_REST_MS && partials < PICTURE_FULL_AFTER;
-  const bool due = !moving && (trails_ ? partials >= TRAILS_FULL_AFTER || (partials && now - lastFull_ > TRAILS_FULL_MS) : partials >= FULL_AFTER);
+  const bool due = !moving && (trails_ ? partials >= TRAILS_FULL_AFTER || (partials && now - lastFull_ > TRAILS_FULL_MS) : partials >= FULL_AFTER ||
+                      (partials >= TIDY_AFTER && now - lastActivity_ > TIDY_IDLE_MS && now - lastShow_ > TIDY_STILL_MS));
   bool full = panel_->turned() || wipe_ || (!dirty_ && due && now - lastActivity_ > FULL_IDLE_MS);
   if (dirty_ || full) {
     dirty_ = false;
