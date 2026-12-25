@@ -28,7 +28,8 @@
 //                                                   screen, without the tabs and the bar at the foot
 //   {"t":"pic","id":1,"y":132,"h":104,"n":0}        that page has the terminal's own picture (Ui::picture, "n": which)
 //                                                   in those rows, over what is there; "h":0: no picture. A desk
-//                                                   with one is all picture: its host needs no "d", but gets its keys
+//                                                   with one is all picture: its host needs no "d", but gets its keys.
+//                                                   Upright, a menu may have one: its lines begin below it
 //   {"t":"ready","home":1,"menu":2}                 the tree is complete: show `home`
 //   {"t":"v","id":7,"v":121,"x":"1.3 kHz"}          a value (and its text) changed; "x" alone for a text;
 //                                                   "n" renames the node (a menu's or list's title),
@@ -46,8 +47,10 @@
 //    "h":"Effects","s":[[1,"Echo","20 %"],...],      the slots' heading; slots: 1 on, 0 off, -1 no box; name, text;
 //    "n":6,"x":[["To A",300,"30 %"]],                slots to draw; lines under them: name, bar 0..1000, text;
 //    "slot":-1,"move":0,"deep":0}                    the inverted slot or line (-1 none), 1: with arrows; 1: Back is the
-//                                                   host's (else it leaves the desk)
+//                                                   host's (else it leaves the desk).
+//                                                   Upright a row may go on: pan -100..100, 1 for muted, 1 for solo
 //   {"t":"bar","x":"Ch 3  120 bpm"}                 the text at the right of the title bar ("l": see "tabs")
+//                                                   "h": on an upright panel, at the right of the title
 //   {"t":"hint","k":"m","x":"[Enter] choose"}       a line at the foot of the screen, written as with "keys",
 //                                                   while a menu ("m"), list ("l") or grid ("g") is open, or
 //                                                   a menu's value is being turned ("e"). Without one the
@@ -64,7 +67,10 @@
 //   {"t":"key","k":"up"}                            press a key (up, down, ok, menu, back)
 //   {"t":"shot"}                                    send what is on the panel (channel 254, then shot_end)
 // Terminal to host:
-//   {"t":"hello","w":792,"h":272}                   every 2 s until "ready"
+//   {"t":"hello","w":792,"h":272}                   every 2 s until "ready" (upright: 272, 792)
+//
+// An upright panel (Panel::tall) has narrow, dense screens (tall.cpp): the tabs as symbols, a title line, lists of as
+// many lines as fit with the row keys as small numbers at the right edge, the bar at the foot. The messages are the same.
 //   {"t":"v","id":7,"v":121}                        the user changed a value
 //   {"t":"a","id":12}                               the user triggered an action
 //   {"t":"p","id":9,"i":1}                          the user picked a list item
@@ -126,6 +132,7 @@ class Ui {
   bool trails() const { return trails_; }
   uint32_t refreshMs() const { return refreshMs_; }   // what the last partial refresh took, drawing it too
   static const int PICTURES = 2;
+  bool tall() const { return panel_->isTall(); }      // the panel is upright: the screens are tall.cpp's
   uint32_t drawMs() const { return drawMs_; }         // the drawing of it alone
   void picture(Picture* p, int which = 0) { pictures_[which] = p; }
   bool pictureShown(int which = 0) const { return pictures_[which] && ready_ && cur_ >= 0 && nodes_[cur_].picH > 0 && nodes_[cur_].pic == which; }
@@ -140,13 +147,17 @@ class Ui {
   std::vector<Node> nodes_;
   bool ready_ = false, dirty_ = true, editing_ = false, shot_ = false;
   int cur_ = -1, home_ = -1, menu_ = -1;   // node indexes
-  String bar_, barLeft_;
+  String bar_, barLeft_, barHead_;
   std::vector<int> tabs_;                  // node indexes of the menus along the top
   std::vector<String> rowKeys_;            // with tabs: the key cap of each row
   String hints_[4];                        // for HINTS in ui.cpp
   uint32_t lastActivity_ = 0, lastHello_ = 0, lastFull_ = 0;
   volatile bool trails_ = false, wipe_ = false;
 
+  // A menu's lines. Upright, a menu of menus shows the first things of each under it (sub), which work there too.
+  struct Line { int node; bool sub; };
+  std::vector<Line> lines(const Node& n) const;
+  int cursorNode(const Node& n) const;     // what a menu's cursor is on, -1: nothing
   int find(int id) const;
   // Takes a value the host sent; the panel is redrawn only if it is new.
   template <typename T> void set(T& was, const T& now) { if (!(was == now)) { was = now; dirty_ = true; } }
@@ -166,6 +177,13 @@ class Ui {
   void renderTitle(Node& n);
   void renderTabs();
   void renderDesk(Node& n);
+  struct Tall { int y, h, rows; };         // tall.cpp: where a menu's lines begin, how high they are, how many fit
+  Tall tallLayout(const Node& n) const;
+  std::vector<int> tallKeys(const Node& n) const;   // the lines that the row keys choose
+  void renderTall(Node& n);
+  void tallMenu(Node& n);
+  void tallDesk(Node& n);
+  void tallFrame(Node& n);
   void deskKey(const char* key, int i = 0);
   int rowHeight(const Node& n) const;
   void sayCursor();

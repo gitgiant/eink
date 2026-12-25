@@ -1,5 +1,6 @@
 #include "panel.h"
 #include "pins.h"
+#include "turn.h"
 #include <SPI.h>
 #include <GxEPD2_BW.h>
 
@@ -22,19 +23,19 @@ void Panel::begin(void (*whileBusy)()) {
   canvas.fillScreen(WHITE);
 }
 
-static uint8_t reversed(uint8_t b) {
-  b = b >> 4 | b << 4;
-  b = (b & 0xCC) >> 2 | (b & 0x33) << 2;
-  return (b & 0xAA) >> 1 | (b & 0x55) << 1;
-}
-
 uint32_t Panel::show(bool full, uint32_t seenAt, const bool* hurry) {
   static_assert(W % 8 == 0, "a turned row must start on a byte");
   const uint8_t* now = canvas.getBuffer();
   const int stride = W / 8;
-  const bool flip = flip_, dark = dark_;
+  const bool flipped = flip_, dark = dark_;
+  bool flip = flipped;
+  if (shownTall_ && (upright_ || (upright_ = (uint8_t*)malloc(BYTES)))) {
+    quarter<W, H>(now, flip, upright_);
+    now = upright_;
+    flip = false;
+  }
   const uint8_t ink = dark ? 0xFF : 0;
-  if (first_ || flip != shownFlip_ || dark != shownDark_) full = true;
+  if (first_ || reshaped_ || flipped != shownFlip_ || dark != shownDark_) full = true;
   int x0 = stride, x1 = -1, y0 = H, y1 = -1;   // the box that changed on the panel, x in bytes
   for (int y = 0, i = 0; y < H; y++)
     for (int x = 0; x < stride; x++, i++) {
@@ -47,7 +48,8 @@ uint32_t Panel::show(bool full, uint32_t seenAt, const bool* hurry) {
       y1 = y;
     }
   if (y1 < 0 && !full) return 0;
-  shownFlip_ = flip;
+  shownFlip_ = flipped;
+  reshaped_ = false;
   shownDark_ = dark;
   uint32_t t = millis();
   if (full) {

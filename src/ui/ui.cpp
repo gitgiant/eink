@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "ink.h"
 #include <ArduinoJson.h>
 #include <Fonts/FreeSans9pt7b.h>
 #include <Fonts/FreeSans12pt7b.h>
@@ -116,16 +117,21 @@ void Ui::onMessage(const uint8_t* data, int len) {
     const int i = find(d["id"] | -1);
     if (i < 0) return;
     Node& n = nodes_[i];
-    const int on = n.cursor < (int)n.kids.size() ? n.kids[n.cursor] : -1;
+    const int on = cursorNode(n), up = n.parent, onUp = up >= 0 ? cursorNode(nodes_[up]) : -1;
     n.kids.clear();
     for (JsonVariant id : d["ids"].as<JsonArray>()) { const int k = find(id | -1); if (k >= 0 && nodes_[k].parent == i) n.kids.push_back(k); }
-    int at = -1;
-    for (size_t k = 0; k < n.kids.size(); k++) if (n.kids[k] == on) at = k;
-    if (at < 0 && i == cur_) setEditing(false);
-    if (at < 0) n.top = 0;
-    n.cursor = max(at, 0);
-    n.top = min(n.top, max(0, (int)n.kids.size() - rows(n)));
-    keepInView(n);
+    auto back = [&](Node& m, int node) {   // the cursor on it again, if it is still there
+      const std::vector<Line> now = lines(m);
+      int at = -1;
+      for (size_t k = 0; k < now.size(); k++) if (now[k].node == node) at = k;
+      if (at < 0 && &m == &nodes_[cur_]) setEditing(false);
+      if (at < 0) m.top = 0;
+      m.cursor = max(at, 0);
+      m.top = min(m.top, max(0, (int)now.size() - rows(m)));
+      keepInView(m);
+    };
+    back(n, on);
+    if (tall() && up >= 0 && nodes_[up].kind == 'm') back(nodes_[up], onUp);   // its first ones show there
     if (i == cur_) sayCursor();
     dirty_ = true;
   } else if (!strcmp(t, "go")) {
@@ -142,14 +148,15 @@ void Ui::onMessage(const uint8_t* data, int len) {
   } else if (!strcmp(t, "pic")) {
     const int i = find(d["id"] | -1);
     if (i < 0) return;
-    const int y = constrain(d["y"] | 0, 0, H);
+    const int high = tall() ? W : H, y = constrain(d["y"] | 0, 0, high);
     set(nodes_[i].picY, y);
-    set(nodes_[i].picH, (int)constrain(d["h"] | 0, 0, H - y));
+    set(nodes_[i].picH, (int)constrain(d["h"] | 0, 0, high - y));
     set(nodes_[i].pic, (int)constrain(d["n"] | 0, 0, PICTURES - 1));
   } else if (!strcmp(t, "bar")) {
     const bool was = dirty_;
     set(bar_, String(d["x"] | ""));
     set(barLeft_, String(d["l"] | ""));
+    if (tall()) set(barHead_, String(d["h"] | ""));
     if (cur_ >= 0 && nodes_[cur_].full) dirty_ = was;   // not seen there
   } else if (!strcmp(t, "tabs")) {
     tabs_.clear(); rowKeys_.clear();
@@ -208,9 +215,10 @@ void Ui::setEditing(bool on) {
 void Ui::sayCursor() {
   if (cur_ < 0) return;
   Node& n = nodes_[cur_];
-  if (n.kind != 'm' || n.cursor >= (int)n.kids.size()) return;
+  const int on = n.kind == 'm' ? cursorNode(n) : -1;
+  if (on < 0) return;
   JsonDocument d;
-  d["t"] = "at"; d["id"] = nodes_[n.kids[n.cursor]].id;
+  d["t"] = "at"; d["id"] = nodes_[on].id;
   sendJson(link_, d);
 }
 
@@ -255,8 +263,14 @@ void Ui::pick(int i) {
   if (!ready_ || cur_ < 0 || i < 0) return;
   Node& n = nodes_[cur_];
   if (n.kind == 'd') { lastActivity_ = millis(); deskKey("pick", i); return; }
-  const int count = n.kind == 'l' ? n.items.size() : n.kind == 'm' ? n.kids.size() : 0, at = n.top + i;
-  if (i >= rows(n) || at >= count) return;
+  const int count = n.kind == 'l' ? n.items.size() : n.kind == 'm' ? n.kids.size() : 0;
+  int at = n.top + i;
+  if (tall()) {
+    const std::vector<int> keys = tallKeys(n);
+    if (i >= (int)keys.size() || (n.kind != 'l' && n.kind != 'm')) return;
+    at = keys[i];
+    if (at < n.top || at >= n.top + rows(n)) return;
+  } else if (i >= rows(n) || at >= count) return;
   if (editing_ && at == n.cursor) { onKey({KEY_OK, 0}); return; }
   if (at != n.cursor) { setEditing(false); n.cursor = at; sayCursor(); }
   onKey({KEY_OK, 0});
@@ -308,9 +322,9 @@ void Ui::onKey(const KeyEvent& e) {
     return;
   }
 
-  int count = n.kind == 'l' ? n.items.size() : n.kids.size();
+  int count = n.kind == 'l' ? n.items.size() : lines(n).size();
   if (editing_ && n.kind == 'm' && n.cursor < count) {
-    Node& v = nodes_[n.kids[n.cursor]];
+    Node& v = nodes_[cursorNode(n)];
     if (e.key == KEY_UP) change(v, 1, e.repeat);
     else if (e.key == KEY_DOWN) change(v, -1, e.repeat);
     else setEditing(false);   // press or Back: done
@@ -327,10 +341,35 @@ void Ui::onKey(const KeyEvent& e) {
       p["t"] = "p"; p["id"] = n.id; p["i"] = n.cursor;
       sendJson(link_, p);
       if (!n.stay && n.parent >= 0) open(n.parent);
-    } else activate(n.kids[n.cursor]);
+    } else activate(cursorNode(n));
   }
   keepInView(n);
   if (n.cursor != was && &n == &nodes_[cur_]) sayCursor();
+}
+
+std::vector<Ui::Line> Ui::lines(const Node& n) const {
+  std::vector<Line> to;
+  int room = 0;   // for lines below menus
+  if (n.kind == 'm' && tall()) for (int k : n.kids) if (nodes_[k].kind == 'm') { room = max(0, tallLayout(n).rows - (int)n.kids.size()); break; }
+  std::vector<int> takes(n.kids.size(), 0);
+  for (bool more = true; room > 0 && more;) {   // one for each in turn, until it is full
+    more = false;
+    for (size_t i = 0; i < n.kids.size() && room > 0; i++) {
+      const Node& kid = nodes_[n.kids[i]];
+      if (kid.kind == 'm' && takes[i] < (int)kid.kids.size()) { takes[i]++; room--; more = true; }
+    }
+  }
+  for (size_t i = 0; i < n.kids.size(); i++) {
+    to.push_back({n.kids[i], false});
+    for (int k = 0; k < takes[i]; k++) to.push_back({nodes_[n.kids[i]].kids[k], true});
+  }
+  return to;
+}
+
+int Ui::cursorNode(const Node& n) const {
+  if (!tall()) return n.cursor < (int)n.kids.size() ? n.kids[n.cursor] : -1;
+  const std::vector<Line> all = lines(n);
+  return n.cursor < (int)all.size() ? all[n.cursor].node : -1;
 }
 
 const String& Ui::hint() const {
@@ -342,6 +381,7 @@ const String& Ui::hint() const {
 
 // The same with and without editing, so that the rows stay where they are.
 int Ui::rows(const Node& n) const {
+  if (tall()) return tallLayout(n).rows;
   if (rowKeys_.size()) return rowKeys_.size();
   const char* at = strchr(HINTS, n.kind);
   return (H - BAR_H - (at && hints_[at - HINTS].length() ? HINT_H : 0)) / ROW_H;
@@ -355,94 +395,6 @@ void Ui::keepInView(Node& n) {
 }
 
 // ---- drawing ----
-
-static const uint8_t DOTS[8][8] = {   // ordered dither (Bayer)
-    {0, 32, 8, 40, 2, 34, 10, 42},  {48, 16, 56, 24, 50, 18, 58, 26}, {12, 44, 4, 36, 14, 46, 6, 38},
-    {60, 28, 52, 20, 62, 30, 54, 22}, {3, 35, 11, 43, 1, 33, 9, 41},  {51, 19, 59, 27, 49, 17, 57, 25},
-    {15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21}};
-
-// What is picked: grey dots behind what stands there already, from `from` 64ths of ink at the left to `to` at the right,
-// with a clear rim of 3 pixels around everything drawn.
-static void glow(GFXcanvas1& c, int x, int y, int w, int h, int from, int to) {
-  const int B = W / 8, x1 = min(x + w, W), y1 = min(y + h, H);
-  static uint8_t* was = nullptr;   // as it was before the dots; so big that malloc takes it from PSRAM
-  if (!was && !(was = (uint8_t*)malloc(Panel::BYTES))) return;
-  memcpy(was + y * B, c.getBuffer() + y * B, (y1 - y) * B);
-  for (int j = y; j < y1; j++) {
-    uint8_t paper[W / 8];   // a bit is off where one of the seven rows has ink
-    memset(paper, 0xFF, B);
-    for (int r = max(j - 3, y); r <= min(j + 3, y1 - 1); r++)
-      for (int k = x >> 3; k <= (x1 - 1) >> 3; k++) paper[k] &= was[r * B + k];
-    uint8_t* line = c.getBuffer() + j * B;
-    int ink = x - 9;        // the last column with ink, up to 3 to the right
-    for (int i = x - 3; i < x1; i++) {
-      const int k = i + 3;
-      if (k < x1 && !(paper[k >> 3] & 0x80 >> (k & 7))) ink = k;
-      if (i >= x && ink < i - 3 && from + (to - from) * (i - x) / w > DOTS[j & 7][i & 7]) line[i >> 3] &= ~(0x80 >> (i & 7));
-    }
-  }
-}
-
-static int textWidth(GFXcanvas1& c, const String& s) {
-  int16_t x, y; uint16_t w, h;
-  c.getTextBounds(s, 0, 0, &x, &y, &w, &h);
-  return w + x;
-}
-static const char* const SYMBOLS[] = {"○", "△", "□", "✕"};
-// The same for text that may hold symbols, `size` high.
-static int symbolsWidth(GFXcanvas1& c, String s, int size) {
-  int symbols = 0;
-  for (const char* one : SYMBOLS) for (int at; (at = s.indexOf(one)) >= 0; symbols++) s = s.substring(0, at) + s.substring(at + 3);
-  return textWidth(c, s) + symbols * (size + 4);
-}
-
-// The symbols the fonts do not have, `size` high, standing on the baseline y. Returns the width.
-static int symbol(GFXcanvas1& c, int which, int x, int y, int size, uint16_t ink) {
-  const int r = size / 2, top = y - size, right = x + size;
-  for (int i = 0; i < 2; i++) {   // two pixels thick
-    if (which == 0) c.drawCircle(x + r, y - r, r - i, ink);
-    else if (which == 1) c.drawTriangle(x + r, top + 2 * i, x + i + i / 2, y - i, right - i - i / 2, y - i, ink);
-    else if (which == 2) c.drawRect(x + i, top + i, size + 1 - 2 * i, size + 1 - 2 * i, ink);
-    else { c.drawLine(x + i, top, right, y - i, ink); c.drawLine(x, top + i, right - i, y, ink);
-           c.drawLine(right - i, top, x, y - i, ink); c.drawLine(right, top + i, x + i, y, ink); }
-  }
-  return size + 1;
-}
-
-// Text that may hold symbols, in the font that is set. `size`: how high they are. Returns where it ends.
-static int printText(GFXcanvas1& c, const String& s, int x, int y, int size, uint16_t ink) {
-  c.setCursor(x, y);
-  for (const char* p = s.c_str(); *p;) {
-    int which = -1;
-    if ((uint8_t)*p >= 0x80)
-      for (int i = 0; i < 4; i++) if (!strncmp(p, SYMBOLS[i], 3)) which = i;
-    if (which < 0) { c.print(*p++); continue; }
-    c.setCursor(c.getCursorX() + 1 + symbol(c, which, c.getCursorX() + 1, y, size, ink) + 2, y);
-    p += 3;
-  }
-  return c.getCursorX();
-}
-
-// Text about buttons: [x] as a key cap, | goes on at x + column.
-static void printKeys(GFXcanvas1& c, const String& s, int x, int y, int column, uint16_t ink) {
-  const int from = x;
-  c.setFont(&FreeSans9pt7b);
-  for (int at = 0, n = s.length(); at < n;) {
-    if (s[at] == '|') { x = max(x + 6, from + column); at++; continue; }
-    const int close = s[at] == '[' ? s.indexOf(']', at) : -1;
-    if (close > 0) {
-      const int end = printText(c, s.substring(at + 1, close), x + 6, y, 11, ink) + 5;
-      c.drawRoundRect(x, y - 17, end - x, 23, 4, ink);
-      x = end + 1;
-      at = close + 1;
-      continue;
-    }
-    int next = at + 1;
-    while (next < n && s[next] != '[' && s[next] != '|') next++;
-    x = printText(c, s.substring(at, next), x, y, 11, ink);
-    at = next;
-  }
-}
 
 void Ui::row(const Node& n, int i, const String& name, const String& value, int bar, bool cursor, bool inverted, bool keys) {
   GFXcanvas1& c = panel_->canvas;
@@ -467,16 +419,6 @@ void Ui::row(const Node& n, int i, const String& name, const String& value, int 
 }
 
 // The tabs along the top, the open one grey and with the name of the menu open below it, and the bar at the foot.
-// A bar across the screen that fades in dots from black (left of x0) to white (right of x1), a line on top.
-static void shade(GFXcanvas1& c, int y, int h, int x0, int x1) {
-  if (x1 <= x0) x1 = x0 + 1;
-  c.fillRect(0, y, x0, h, BLACK);
-  c.fillRect(x1, y, W - x1, h, WHITE);
-  for (int j = 0; j < h; j++)
-    for (int x = x0; x < x1; x++) c.drawPixel(x, y + j, (x - x0) * 64 / (x1 - x0) > DOTS[j & 7][x & 7] ? WHITE : BLACK);
-  c.drawFastHLine(0, y, W, BLACK);
-}
-
 void Ui::renderTabs() {
   GFXcanvas1& c = panel_->canvas;
   const int on = tabOf(cur_), w = W / tabs_.size();
@@ -668,59 +610,50 @@ void Ui::renderDesk(Node& n) {
   }
 }
 
-// Puts texts over a picture: `text` has them alone, as the canvas had them before the picture was drawn on it. A rim of
-// 4 pixels around them is cleared.
-static void overlay(GFXcanvas1& c, const uint8_t* text, int y0, int h) {
-  static const int R = 4, SIDE[R + 1] = {4, 4, 3, 3, 1}, B = W / 8;   // how far the rim goes sideways, by rows up or down
-  for (int y = y0; y < y0 + h; y++) {
-    uint8_t* to = c.getBuffer() + y * B;
-    for (int r = max(y - R, y0); r <= min(y + R, y0 + h - 1); r++) {
-      const uint8_t* t = text + (r - y0) * B;
-      const int side = SIDE[abs(r - y)];
-      for (int i = 0; i < B; i++) {
-        const uint32_t ink = (i ? (uint8_t)~t[i - 1] : 0) << 16 | (uint8_t)~t[i] << 8 | (i + 1 < B ? (uint8_t)~t[i + 1] : 0);
-        if (ink) for (int s = -side; s <= side; s++) to[i] |= ink >> (8 + s);
-      }
-    }
-    const uint8_t* own = text + (y - y0) * B;
-    for (int i = 0; i < B; i++) to[i] &= own[i];
-  }
-}
-
 void Ui::renderPage(Node& n) {
   GFXcanvas1& c = panel_->canvas;
   c.setTextColor(BLACK);
   for (int k : n.kids) {
     Node& kid = nodes_[k];
+    if (kid.keys && tall()) { wrapKeys(c, kid.text, kid.px, kid.py, c.width() - 6, 60, 30, BLACK); continue; }
     if (kid.keys) { printKeys(c, kid.text, kid.px, kid.py, 190, BLACK); continue; }
+    const String line = kid.kind == 't' || kid.name.isEmpty() ? kid.text : kid.name + "  " + kid.text;
     c.setFont(FONTS[kid.font]);
+    if (tall()) {   // narrow: a smaller font if it does not fit, and what fits of it
+      const int room = c.width() - kid.px - 4;
+      for (int f = kid.font; f > 0 && symbolsWidth(c, line, 14) > room;) c.setFont(FONTS[--f]);
+      printText(c, cutTo(c, line, room, 14), kid.px, kid.py, 14, BLACK);
+      continue;
+    }
     c.setCursor(kid.px, kid.py);
-    c.print(kid.kind == 't' || kid.name.isEmpty() ? kid.text : kid.name + "  " + kid.text);
+    c.print(line);
   }
   Picture* p = pictures_[n.pic];   // a program may change it at any time
   if (!p || !n.picH) return;
   static uint8_t* texts = nullptr;
   if (p->under() && !texts) texts = (uint8_t*)malloc(Panel::BYTES);
   const bool over = p->under() && texts;
-  if (over) memcpy(texts, c.getBuffer() + n.picY * (W / 8), n.picH * (W / 8));
+  if (over) memcpy(texts, c.getBuffer() + n.picY * (c.width() / 8), n.picH * (c.width() / 8));
   p->draw(c, n.picY, n.picH);
   if (over) overlay(c, texts, n.picY, n.picH);
 }
 
 void Ui::render() {
   GFXcanvas1& c = panel_->canvas;
+  panel_->shape();
   c.fillScreen(WHITE);
   if (!ready_ || cur_ < 0) {
     c.setTextColor(BLACK);
-    c.setFont(&FreeSansBold18pt7b);
+    c.setFont(tall() ? &FreeSansBold12pt7b : &FreeSansBold18pt7b);
     c.setCursor(24, 120);
     c.print("Waiting for a host");
     c.setFont(&FreeSans9pt7b);
     c.setCursor(24, 160);
-    c.print("eink terminal, serial link at 230400 baud");
+    c.print(tall() ? "serial link, 230400 baud" : "eink terminal, serial link at 230400 baud");
     return;
   }
   Node& n = nodes_[cur_];
+  if (tall()) { renderTall(n); return; }
   if (n.kind == 'p') renderPage(n);
   else if (n.kind == 'g') renderGrid(n);
   else if (n.kind == 'd') renderDesk(n);
@@ -742,7 +675,7 @@ void Ui::sendShot() {
     link_->send(CH_SHOT, part, n + 4);
   }
   JsonDocument d;
-  d["t"] = "shot_end"; d["w"] = W; d["h"] = H; d["bytes"] = Panel::BYTES;
+  d["t"] = "shot_end"; d["w"] = panel_->canvas.width(); d["h"] = panel_->canvas.height(); d["bytes"] = Panel::BYTES;
   sendJson(link_, d);
 }
 
@@ -751,7 +684,7 @@ void Ui::tick() {
   if (!ready_ && now - lastHello_ >= 2000) {
     lastHello_ = now;
     JsonDocument d;
-    d["t"] = "hello"; d["w"] = W; d["h"] = H;
+    d["t"] = "hello"; d["w"] = panel_->canvas.width(); d["h"] = panel_->canvas.height();
     sendJson(link_, d);
     if (other_) sendJson(other_, d);   // whichever link has a host on it
   }
