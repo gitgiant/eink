@@ -43,6 +43,8 @@ struct Out {
 void Files::begin() {
   pinMode(PIN_SD_POWER, OUTPUT);
   digitalWrite(PIN_SD_POWER, HIGH);
+  begunAt_ = millis();
+  begun_ = true;
 }
 
 bool Files::mount() {
@@ -79,10 +81,12 @@ void Files::closeDir() {
 }
 
 void Files::tick() {
+  std::lock_guard<std::mutex> lock(busy_);
   if (millis() - lastUse_ > CLOSE_AFTER_MS) { if (open_) close(); if (dir_) closeDir(); }
 }
 
 void Files::onMessage(Link& link, const uint8_t* data, int len) {
+  std::lock_guard<std::mutex> lock(busy_);
   static Out& out = *new Out;   // big enough that malloc takes it from PSRAM
   In in{data, len};
   const uint8_t op = in.u8(), tag = in.u8();

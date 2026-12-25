@@ -31,6 +31,8 @@
 #pragma once
 #include <Arduino.h>
 #include <FS.h>
+#include <mutex>
+#include <vector>
 #include "../link/link.h"
 
 namespace eink {
@@ -46,7 +48,19 @@ class Files {
   void onMessage(Link& link, const uint8_t* data, int len);   // answers on the same link
   void tick();
 
+  // For a host on this same chip: whole files, from its own task (direct.cpp). They wait for a message being answered.
+  bool ready();             // there is a card. Without one it is looked for again at most every 10 s
+  bool has(const String& path);
+  bool read(const String& path, std::vector<uint8_t>& data, size_t max);
+  bool write(const String& path, const uint8_t* data, size_t len);   // its folder too; to a second file first
+  bool remove(const String& path);
+  bool list(const String& dir, const char* ext, std::vector<String>& names);   // without ext; false: the card failed
+
  private:
+  std::mutex busy_;
+  bool begun_ = false;
+  uint32_t begunAt_ = 0, missedAt_ = 0;   // the card has power; when it was last looked for in vain
+  bool there();
   bool mounted_ = false;
   File open_;
   String openPath_;
