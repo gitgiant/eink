@@ -127,10 +127,6 @@ class Ui {
   void onMessage(const uint8_t* data, int len);
   void onKey(const KeyEvent& e);
   void tick();
-  // On: ghosts of old pictures stay, as full refreshes are rare. Off again wipes them with one.
-  // May be called from another task.
-  void trails(bool on) { if (trails_ && !on) wipe_ = true; trails_ = on; }
-  bool trails() const { return trails_; }
   uint32_t refreshMs() const { return refreshMs_; }   // what the last partial refresh took, drawing it too
   static const int PICTURES = 2;
   bool tall() const { return panel_->isTall(); }      // the panel is upright: the screens are tall.cpp's
@@ -153,8 +149,7 @@ class Ui {
   bool rowCaps_ = true;                    // and they pick a menu's rows, not only what a desk says
   std::vector<String> rowKeys_;            // with tabs: the key cap of each row
   String hints_[4];                        // for HINTS in ui.cpp
-  uint32_t lastActivity_ = 0, lastHello_ = 0, lastFull_ = 0;
-  volatile bool trails_ = false, wipe_ = false;
+  uint32_t lastActivity_ = 0, lastHello_ = 0;
 
   // A menu's lines. Upright, a menu of menus shows the first things of each under it (sub), which work there too.
   struct Line { int node; bool sub; };

@@ -17,10 +17,6 @@ const int FULL_AFTER = 30;            // partial updates before a full refresh i
 const uint32_t FULL_IDLE_MS = 4000;   // and only once the user has been still this long
 const int TIDY_AFTER = 5;             // with nobody there and nothing moving, after fewer
 const uint32_t TIDY_IDLE_MS = 90000, TIDY_STILL_MS = 20000;
-// With trails the ghosts of old pictures are wanted. But the panel's maker asks for a full refresh every 5 partial
-// updates, and warns of ghosts that stay for good, so there is still an end to it.
-const int TRAILS_FULL_AFTER = 200;
-const uint32_t TRAILS_FULL_MS = 3600000;
 // A picture that moves has the panel refresh all the time. A pause after each refresh lets a key be seen sooner, and
 // the full refresh waits until the picture rests, though not for ever.
 const uint32_t PICTURE_PAUSE_MS = 200, PICTURE_REST_MS = 4000;
@@ -694,12 +690,11 @@ void Ui::tick() {
   if (pictureShown(pic) && pictures_[pic]->fresh() && now - lastShow_ >= PICTURE_PAUSE_MS) { dirty_ = true; lastPicture_ = now; }
   const int partials = panel_->partials();
   const bool moving = pictureShown(pic) && lastPicture_ && now - lastPicture_ < PICTURE_REST_MS && partials < PICTURE_FULL_AFTER;
-  const bool due = !moving && (trails_ ? partials >= TRAILS_FULL_AFTER || (partials && now - lastFull_ > TRAILS_FULL_MS) : partials >= FULL_AFTER ||
+  const bool due = !moving && (partials >= FULL_AFTER ||
                       (partials >= TIDY_AFTER && now - lastActivity_ > TIDY_IDLE_MS && now - lastShow_ > TIDY_STILL_MS));
-  bool full = panel_->turned() || wipe_ || (!dirty_ && due && now - lastActivity_ > FULL_IDLE_MS);
+  bool full = panel_->turned() || (!dirty_ && due && now - lastActivity_ > FULL_IDLE_MS);
   if (dirty_ || full) {
     dirty_ = false;
-    if (full) { wipe_ = false; lastFull_ = now; }
     const uint32_t from = millis();
     render();
     drawMs_ = millis() - from;
