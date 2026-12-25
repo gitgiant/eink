@@ -14,6 +14,7 @@ int symbolsWidth(GFXcanvas1& c, String s, int size);
 int printText(GFXcanvas1& c, const String& s, int x, int y, int size, uint16_t ink);
 void printKeys(GFXcanvas1& c, const String& s, int x, int y, int column, uint16_t ink);
 int wrapKeys(GFXcanvas1& c, const String& s, int x, int y, int right, int column, int gap, uint16_t ink);
+void printTight(GFXcanvas1& c, const String& s, int x, int y, int room, uint16_t ink);   // a word a little too wide: its letters closer together
 String cutTo(GFXcanvas1& c, String s, int room, int size);   // what fits of it, in the font that is set
 
 }

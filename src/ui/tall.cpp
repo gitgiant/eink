@@ -10,7 +10,8 @@
 namespace eink {
 
 static const int TAB_H = 40, LIST_Y = 72, FOOT_Y = 753, WIDE = H, HIGH_ = W;
-static const int LEFT = 5, RIGHT = WIDE - 18;   // of a line's text and bar; right of it are the row keys' numbers
+// A case may cover up to 5 pixels at each side: text and thin lines keep EDGE away from it, only what is solid goes on.
+static const int EDGE = 6, LEFT = 8, RIGHT = WIDE - 24;   // of a line's text and bar; right of it are the row keys' numbers
 
 static void say(GFXcanvas1& c, const GFXfont* f, const String& s, int x, int y, uint16_t ink = BLACK) {
   c.setFont(f);
@@ -30,8 +31,12 @@ static void number(GFXcanvas1& c, int x, int y, int key) {   // a row key: its n
   say(c, &FreeSansBold9pt7b, String(key + 1), x + 2, y + 15, WHITE);
 }
 static void picked(GFXcanvas1& c, int y, int w, int h, bool turning) {
-  if (turning) { c.drawRect(0, y, w, h, BLACK); c.drawRect(1, y + 1, w - 2, h - 2, BLACK); glow(c, 2, y + 2, w - 4, h - 4, 34, 14); }
-  else { c.fillRect(0, y, 3, h, BLACK); glow(c, 3, y, w - 3, h, 27, 4); }
+  if (turning) {
+    const int x = EDGE - 1, in = min(w, WIDE - EDGE + 1) - x;
+    c.drawRect(x, y, in, h, BLACK);
+    c.drawRect(x + 1, y + 1, in - 2, h - 2, BLACK);
+    glow(c, x + 2, y + 2, in - 4, h - 4, 34, 14);
+  } else { c.fillRect(0, y, EDGE, h, BLACK); glow(c, EDGE, y, w - EDGE, h, 27, 4); }
 }
 
 Ui::Tall Ui::tallLayout(const Node& n) const {
@@ -59,8 +64,8 @@ void Ui::tallMenu(Node& n) {
   const Tall t = tallLayout(n);
   const std::vector<Line> all = lines(n);
   const bool list = n.kind == 'l', grid = n.kind == 'g';
-  const int RIGHT = rowCaps_ ? ::eink::RIGHT : WIDE - 6;   // without key caps the rows go on to the edge
   const int count = list ? n.items.size() : all.size(), shown = min(t.rows, count);
+  const int RIGHT = rowCaps_ ? ::eink::RIGHT : WIDE - (count > shown ? 14 : 8);   // without key caps the rows go on to the edge
   const int h = shown ? min((FOOT_Y - t.y) / shown, n.keys ? 90 : t.h + 7) : t.h, on = grid ? n.value : n.cursor;
   const std::vector<int> keys = rowCaps_ ? tallKeys(n) : std::vector<int>();
   bool heads = false;
@@ -69,8 +74,8 @@ void Ui::tallMenu(Node& n) {
     const int k = n.top + i, y = t.y + i * h;
     if (n.keys && list) {   // about buttons: more than a line of text
       const int bar = n.items[k].indexOf('|');
-      wrapKeys(c, bar > 0 && bar > 12 ? n.items[k].substring(0, bar) + "\n" + n.items[k].substring(bar + 1) : n.items[k], LEFT, y + 20, WIDE - 12, bar > 12 ? 0 : 44, 23, BLACK);
-      if (k == on) picked(c, y, WIDE - 6, h - 2, false);
+      wrapKeys(c, bar > 0 && bar > 12 ? n.items[k].substring(0, bar) + "\n" + n.items[k].substring(bar + 1) : n.items[k], LEFT, y + 20, WIDE - 14, bar > 12 ? 0 : 44, 23, BLACK);
+      if (k == on) picked(c, y, WIDE - 11, h - 2, false);
       continue;
     }
     String name, value;
@@ -105,14 +110,14 @@ void Ui::tallMenu(Node& n) {
     value = cutTo(c, value, RIGHT - from - (opens ? 14 : 0), 12);
     sayRight(c, &FreeSans9pt7b, opens ? value + " >" : value, RIGHT, base);
     if (full >= 0) bar(c, x, base + 5, RIGHT - x, 6, full);
-    if (k == on) picked(c, y + (head && i), rowCaps_ ? WIDE - 15 : WIDE - 4, h - 1 - (head && i), editing_);
-    for (size_t j = 0; j < keys.size(); j++) if (keys[j] == k) number(c, WIDE - 13, y + (h - 19) / 2, j);
+    if (k == on) picked(c, y + (head && i), rowCaps_ ? WIDE - 21 : count > shown ? WIDE - 11 : WIDE, h - 1 - (head && i), editing_);
+    for (size_t j = 0; j < keys.size(); j++) if (keys[j] == k) number(c, WIDE - 19, y + (h - 19) / 2, j);
   }
   if (count > shown) {   // where the window is in the list: at the edge, under the numbers
     const int track = shown * h, th = max(14, track * shown / count), ty = t.y + (long)(track - th) * n.top / (count - shown);
-    for (int y = t.y; y < t.y + track; y++) if (y & 1 || (y >= ty && y < ty + th)) c.drawPixel(WIDE - 1, y, BLACK);
-    for (int y = ty; y < ty + th; y++) c.drawPixel(WIDE - 2, y, BLACK), c.drawPixel(WIDE - 3, y, BLACK);
-    for (size_t j = 0; j < keys.size(); j++) if (keys[j] >= n.top && keys[j] < n.top + shown) number(c, WIDE - 13, t.y + (keys[j] - n.top) * h + (h - 19) / 2, j);
+    for (int y = t.y; y < t.y + track; y++) if (y & 1 || (y >= ty && y < ty + th)) c.drawPixel(WIDE - 7, y, BLACK);
+    for (int y = ty; y < ty + th; y++) c.drawPixel(WIDE - 8, y, BLACK), c.drawPixel(WIDE - 9, y, BLACK);
+    for (size_t j = 0; j < keys.size(); j++) if (keys[j] >= n.top && keys[j] < n.top + shown) number(c, WIDE - 19, t.y + (keys[j] - n.top) * h + (h - 19) / 2, j);
   }
   if (!count) say(c, &FreeSans9pt7b, "(empty)", LEFT, t.y + 24);
 }
@@ -131,7 +136,7 @@ void Ui::tallDesk(Node& n) {
   for (JsonArray r : d["r"].as<JsonArray>()) {
     const int level = r[2] | -1;
     const bool channel = r.size() > 4;
-    const int right = channel ? 183 : WIDE - 5, base = y + rh / 2 - 2;
+    const int right = channel ? 178 : WIDE - 8, base = y + rh / 2 - 2;
     const String num = r[0] | "", value = r[3] | "";
     c.setFont(&FreeSans9pt7b);
     const int room = right - LEFT - textWidth(c, value) - 6;
@@ -143,15 +148,15 @@ void Ui::tallDesk(Node& n) {
     sayRight(c, &FreeSans9pt7b, value, right, base);
     if (level >= 0) bar(c, LEFT, base + 5, right - LEFT, 8, level);
     if (channel) {
-      const int pan = r[4] | 0, px = 209 + pan / 5;
+      const int pan = r[4] | 0, px = 204 + pan / 5;
       const String side = !pan ? String("C") : String(pan < 0 ? "L" : "R") + String(abs(pan));
       c.setFont(&FreeSans9pt7b);
-      say(c, &FreeSans9pt7b, side, 209 - textWidth(c, side) / 2, base);
-      c.drawRect(188, base + 5, 42, 8, BLACK);
+      say(c, &FreeSans9pt7b, side, 204 - textWidth(c, side) / 2, base);
+      c.drawRect(183, base + 5, 42, 8, BLACK);
       c.fillRect(px - 2, base + 2, 5, 14, BLACK);
       for (int k = 0; k < 2; k++) {
         const bool lit = (r[5 + k] | 0) != 0;
-        const int x = 234 + 19 * k, by = y + rh / 2 - 11;
+        const int x = 229 + 18 * k, by = y + rh / 2 - 11;
         if (lit) c.fillRect(x, by, 17, 22, BLACK); else c.drawRect(x, by, 17, 22, BLACK);
         say(c, &FreeSans9pt7b, k ? "S" : "M", x + (k ? 3 : 1), by + 17, lit ? WHITE : BLACK);
       }
@@ -166,35 +171,35 @@ void Ui::tallDesk(Node& n) {
   i = 0;
   for (JsonArray k : d["k"].as<JsonArray>()) {
     const String name = k[0] | "", text = k[1] | "";
-    const int x = i * 68;
+    const int x = EDGE + i * 65;
     if (i) c.drawFastVLine(x, y, KEYS - 3, BLACK);
     if (name.length()) {
       c.setFont(&FreeSansBold9pt7b);
-      const bool fits = textWidth(c, name) <= 65;
+      const bool fits = textWidth(c, name) <= 62;
       c.setFont(fits ? &FreeSansBold9pt7b : &FreeSans9pt7b);
-      say(c, fits ? &FreeSansBold9pt7b : &FreeSans9pt7b, cutTo(c, name, 67, 12), x + 2, y + 18);
+      printTight(c, name, x + 2, y + 18, 62, BLACK);
       c.setFont(&FreeSans9pt7b);
-      say(c, &FreeSans9pt7b, cutTo(c, text, 63, 12), x + 3, y + 39);
+      say(c, &FreeSans9pt7b, cutTo(c, text, 60, 12), x + 3, y + 39);
       c.setFont(&FreeSans9pt7b);   // under it, the key that does it
-      if (i < (int)rowKeys_.size()) printKeys(c, "[" + rowKeys_[i] + "]", x + (68 - textWidth(c, rowKeys_[i]) - 12) / 2, y + 62, 0, BLACK);
-      if ((k[2] | 0) != 0) glow(c, x + 1, y, 66, KEYS - 3, 32, 12);
+      if (i < (int)rowKeys_.size()) printKeys(c, "[" + rowKeys_[i] + "]", x + (65 - textWidth(c, rowKeys_[i]) - 12) / 2, y + 62, 0, BLACK);
+      if ((k[2] | 0) != 0) glow(c, x + 1, y, 63, KEYS - 3, 32, 12);
     }
     i++;
   }
   y += KEYS - 3;
   c.drawFastHLine(0, y, WIDE, BLACK);
   c.setFont(&FreeSansBold9pt7b);
-  say(c, &FreeSansBold9pt7b, cutTo(c, String("Effects on ") + (const char*)(d["h"] | ""), WIDE - 8, 12), LEFT, y + 19);
+  say(c, &FreeSansBold9pt7b, cutTo(c, String("Effects on ") + (const char*)(d["h"] | ""), WIDE - 16, 12), LEFT, y + 19);
   y += 27;
   for (i = 0; i < slots; i++, y += SLOT) {
     JsonArray s = d["s"][i];
     const bool here = deep && i == slot;
     if (!s.isNull()) {
       const int on = s[0] | 0;
-      c.drawRect(0, y, WIDE, SLOT - 2, BLACK);
-      if (on >= 0) { c.drawRect(6, y + 6, 11, 11, BLACK); if (on) c.fillRect(8, y + 8, 7, 7, BLACK); }
-      say(c, on < 0 ? &FreeSans9pt7b : &FreeSansBold9pt7b, s[1] | "", on < 0 ? 6 : 23, y + 17);
-      sayRight(c, &FreeSans9pt7b, s[2] | "", WIDE - 6, y + 17);
+      c.drawRect(EDGE, y, WIDE - 2 * EDGE, SLOT - 2, BLACK);
+      if (on >= 0) { c.drawRect(12, y + 6, 11, 11, BLACK); if (on) c.fillRect(14, y + 8, 7, 7, BLACK); }
+      say(c, on < 0 ? &FreeSans9pt7b : &FreeSansBold9pt7b, s[1] | "", on < 0 ? 12 : 29, y + 17);
+      sayRight(c, &FreeSans9pt7b, s[2] | "", WIDE - 12, y + 17);
     }
     if (!here) continue;
     if (d["move"] | 0) {
@@ -207,7 +212,7 @@ void Ui::tallDesk(Node& n) {
     JsonArray x = d["x"][i];
     say(c, &FreeSans9pt7b, x[0] | "", LEFT, y + 17);
     bar(c, 76, y + 7, 136, 9, x[1] | 0);
-    sayRight(c, &FreeSans9pt7b, x[2] | "", WIDE - 5, y + 17);
+    sayRight(c, &FreeSans9pt7b, x[2] | "", WIDE - 8, y + 17);
     if (deep && slots + i == slot) picked(c, y, WIDE, 24, false);
   }
 }
@@ -236,13 +241,13 @@ void Ui::tallFrame(Node& n) {
   String title = n.name;
   if (title.length() && (uint8_t)title[0] >= 0x80) title = title.substring(title.indexOf(' ') + 1);
   c.setFont(&FreeSansBold12pt7b);
-  title = cutTo(c, title, WIDE - 10, 16);
+  title = cutTo(c, title, WIDE - 16, 16);
   c.setTextColor(BLACK);
   const int end = printText(c, title, LEFT, 63, 16, BLACK);
   String info = barHead_;
   if (n.kind == 'l' && !n.keys && n.items.size() > 4) info = String(n.cursor + 1) + " of " + String(n.items.size());
   c.setFont(&FreeSans9pt7b);
-  sayRight(c, &FreeSans9pt7b, cutTo(c, info, WIDE - 5 - end - 10, 12), WIDE - 4, 63);
+  sayRight(c, &FreeSans9pt7b, cutTo(c, info, WIDE - 8 - end - 10, 12), WIDE - 7, 63);
   // The foot: a line on top, dots from the left's solid part to the right.
   c.setFont(&FreeSans9pt7b);
   const int right = WIDE - 7 - symbolsWidth(c, bar_, 14);

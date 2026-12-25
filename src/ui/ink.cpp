@@ -74,6 +74,16 @@ int printText(GFXcanvas1& c, const String& s, int x, int y, int size, uint16_t i
   return c.getCursorX();
 }
 
+void printTight(GFXcanvas1& c, const String& s, int x, int y, int room, uint16_t ink) {
+  const int over = textWidth(c, s) - room, letters = s.length();
+  c.setTextColor(ink);
+  c.setCursor(x, y);
+  for (int i = 0, less = 0; i < letters; i++) {
+    c.print(s[i]);
+    if (over > less && (i + 1) * min(over, letters) / letters > less) c.setCursor(c.getCursorX() - 1, y), less++;
+  }
+}
+
 // Text about buttons: [x] as a key cap, | goes on at x + column.
 void printKeys(GFXcanvas1& c, const String& s, int x, int y, int column, uint16_t ink) {
   const int from = x;
