@@ -17,6 +17,25 @@ bool Files::there() {
   return false;
 }
 
+// Asks the card itself: a card that was pulled out looks like an empty folder, and a file's close() reports nothing.
+bool Files::answers() {
+  static uint8_t sector[512];   // under the lock
+  if (!SD.readRAW(sector, 0)) mounted_ = false;
+  return mounted_;
+}
+
+static bool holds(const String& path, const uint8_t* data, size_t len) {
+  File f = SD.open(path, "r");
+  if (!f || f.size() != len) return false;
+  uint8_t part[256];
+  for (size_t at = 0; at < len;) {
+    const size_t n = f.read(part, min(sizeof part, len - at));
+    if (!n || n > len - at || memcmp(part, data + at, n)) return false;
+    at += n;
+  }
+  return true;
+}
+
 bool Files::ready() { Lock lock(busy_); return there(); }
 bool Files::has(const String& path) { Lock lock(busy_); return there() && SD.exists(path); }
 
@@ -42,6 +61,7 @@ bool Files::write(const String& path, const uint8_t* data, size_t len) {
   File f = SD.open(part, "w");
   bool ok = f && f.write(data, len) == len;
   if (f) f.close();
+  ok = ok && holds(part, data, len);
   if (ok) {   // FAT does not rename over a file
     const String old = path + ".old";
     const bool was = SD.exists(path);
@@ -63,13 +83,22 @@ bool Files::remove(const String& path) {
 bool Files::list(const String& dir, const char* ext, std::vector<String>& names) {
   Lock lock(busy_);
   if (!there()) return false;
-  if (!SD.exists(dir)) return true;
+  if (!SD.exists(dir)) return answers();
   File d = SD.open(dir);
   if (!d || !d.isDirectory()) { mounted_ = false; return false; }
+  std::vector<String> old;   // left by a power cut in write()
+  const String oldExt = String(ext) + ".old";
   bool folder;
   for (String n = d.getNextFileName(&folder); n.length(); n = d.getNextFileName(&folder)) {   // names only: opening each would search the folder again
     n = n.substring(n.lastIndexOf('/') + 1);
     if (!folder && n[0] != '.' && n.endsWith(ext)) names.push_back(n.substring(0, n.length() - strlen(ext)));
+    else if (!folder && n[0] != '.' && n.endsWith(oldExt.c_str())) old.push_back(n.substring(0, n.length() - oldExt.length()));
+  }
+  d.close();
+  if (!answers()) return false;
+  for (auto& n : old) {
+    const String path = dir + "/" + n + ext;
+    if (!SD.exists(path) && SD.rename(path + ".old", path)) names.push_back(n);
   }
   return true;
 }

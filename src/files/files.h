@@ -60,7 +60,7 @@ class Files {
   std::mutex busy_;
   bool begun_ = false;
   uint32_t begunAt_ = 0, missedAt_ = 0;   // the card has power; when it was last looked for in vain
-  bool there();
+  bool there(), answers();
   bool mounted_ = false;
   File open_;
   String openPath_;
