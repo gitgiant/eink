@@ -61,7 +61,8 @@
 //                                                   name starts with one); menus show as many rows as there are "keys",
 //                                                   each row with its key cap, and the bar is at the foot with
 //                                                   "l" of "bar" at its left. A menu row's text stands before
-//                                                   its >. Send it before "ready".
+//                                                   its >. "menus":0: the keys are only for desks ("d"), and
+//                                                   menus show no key caps. Send it before "ready".
 //   {"t":"tab","i":0}                               open a tab; if it is open, go back a level (from its top: home)
 //   {"t":"pick","i":0}                              choose that row of those on the screen; a value being turned: done
 //   {"t":"key","k":"up"}                            press a key (up, down, ok, menu, back)
@@ -149,6 +150,7 @@ class Ui {
   int cur_ = -1, home_ = -1, menu_ = -1;   // node indexes
   String bar_, barLeft_, barHead_;
   std::vector<int> tabs_;                  // node indexes of the menus along the top
+  bool rowCaps_ = true;                    // and they pick a menu's rows, not only what a desk says
   std::vector<String> rowKeys_;            // with tabs: the key cap of each row
   String hints_[4];                        // for HINTS in ui.cpp
   uint32_t lastActivity_ = 0, lastHello_ = 0, lastFull_ = 0;

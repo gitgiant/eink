@@ -59,9 +59,10 @@ void Ui::tallMenu(Node& n) {
   const Tall t = tallLayout(n);
   const std::vector<Line> all = lines(n);
   const bool list = n.kind == 'l', grid = n.kind == 'g';
+  const int RIGHT = rowCaps_ ? ::eink::RIGHT : WIDE - 6;   // without key caps the rows go on to the edge
   const int count = list ? n.items.size() : all.size(), shown = min(t.rows, count);
   const int h = shown ? min((FOOT_Y - t.y) / shown, n.keys ? 90 : t.h + 7) : t.h, on = grid ? n.value : n.cursor;
-  const std::vector<int> keys = tallKeys(n);
+  const std::vector<int> keys = rowCaps_ ? tallKeys(n) : std::vector<int>();
   bool heads = false;
   for (const Line& l : all) heads |= l.sub;
   for (int i = 0; i < shown && n.top + i < count; i++) {
@@ -104,7 +105,7 @@ void Ui::tallMenu(Node& n) {
     value = cutTo(c, value, RIGHT - from - (opens ? 14 : 0), 12);
     sayRight(c, &FreeSans9pt7b, opens ? value + " >" : value, RIGHT, base);
     if (full >= 0) bar(c, x, base + 5, RIGHT - x, 6, full);
-    if (k == on) picked(c, y + (head && i), WIDE - 15, h - 1 - (head && i), editing_);
+    if (k == on) picked(c, y + (head && i), rowCaps_ ? WIDE - 15 : WIDE - 4, h - 1 - (head && i), editing_);
     for (size_t j = 0; j < keys.size(); j++) if (keys[j] == k) number(c, WIDE - 13, y + (h - 19) / 2, j);
   }
   if (count > shown) {   // where the window is in the list: at the edge, under the numbers
@@ -124,7 +125,7 @@ void Ui::tallDesk(Node& n) {
   if (deserializeJson(d, n.text)) return;
   const int rows = d["r"].size(), at = d["at"] | -1, slots = d["n"] | 0, more = d["x"].size(), slot = d["slot"] | -1;
   const bool deep = slot >= 0;
-  const int KEYS = 50, SLOT = 25, below = KEYS + 28 + slots * SLOT + more * 25;
+  const int KEYS = 72, SLOT = 25, below = KEYS + 28 + slots * SLOT + more * 25;
   const int rh = min(42, (FOOT_Y - LIST_Y - below) / max(rows, 1));
   int i = 0, y = LIST_Y;
   for (JsonArray r : d["r"].as<JsonArray>()) {
@@ -173,8 +174,9 @@ void Ui::tallDesk(Node& n) {
       c.setFont(fits ? &FreeSansBold9pt7b : &FreeSans9pt7b);
       say(c, fits ? &FreeSansBold9pt7b : &FreeSans9pt7b, cutTo(c, name, 67, 12), x + 2, y + 18);
       c.setFont(&FreeSans9pt7b);
-      say(c, &FreeSans9pt7b, cutTo(c, text, 48, 12), x + 3, y + 39);
-      number(c, x + 53, y + 24, i);
+      say(c, &FreeSans9pt7b, cutTo(c, text, 63, 12), x + 3, y + 39);
+      c.setFont(&FreeSans9pt7b);   // under it, the key that does it
+      if (i < (int)rowKeys_.size()) printKeys(c, "[" + rowKeys_[i] + "]", x + (68 - textWidth(c, rowKeys_[i]) - 12) / 2, y + 62, 0, BLACK);
       if ((k[2] | 0) != 0) glow(c, x + 1, y, 66, KEYS - 3, 32, 12);
     }
     i++;

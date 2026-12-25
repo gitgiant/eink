@@ -159,6 +159,7 @@ void Ui::onMessage(const uint8_t* data, int len) {
     if (tall()) set(barHead_, String(d["h"] | ""));
     if (cur_ >= 0 && nodes_[cur_].full) dirty_ = was;   // not seen there
   } else if (!strcmp(t, "tabs")) {
+    rowCaps_ = (d["menus"] | 1) != 0;
     tabs_.clear(); rowKeys_.clear();
     for (JsonVariant id : d["ids"].as<JsonArray>()) { const int i = find(id | -1); if (i >= 0) tabs_.push_back(i); }
     for (JsonVariant k : d["keys"].as<JsonArray>()) rowKeys_.push_back(k | "");
@@ -402,7 +403,7 @@ void Ui::row(const Node& n, int i, const String& name, const String& value, int 
   const uint16_t ink = BLACK;
   c.setTextColor(ink);
   c.setFont(&FreeSansBold12pt7b);
-  const bool cap = i < (int)rowKeys_.size() && !keys;   // a row that only explains keys has nothing to pick
+  const bool cap = rowCaps_ && i < (int)rowKeys_.size() && !keys;   // a row that only explains keys has nothing to pick
   if (cap) { printKeys(c, "[" + rowKeys_[i] + "]", 18, base + 23, 0, ink); c.setFont(&FreeSansBold12pt7b); }
   if (keys) printKeys(c, name, 18, base + 23, 190, ink);
   else printText(c, name, cap ? 70 : 18, base + 24, 16, ink);
@@ -549,8 +550,9 @@ void Ui::renderDesk(Node& n) {
     if (name.length() && i < (int)rowKeys_.size()) {
       c.setTextColor(ink);
       printKeys(c, "[" + rowKeys_[i] + "]", 8, y + 31, 0, ink);
-      bold(name, 50, y + (text.length() ? 22 : 31), ink);
-      if (text.length()) small(text, 50, y + 42, ink);
+      const int tx = 58;   // clear of a cap as wide as Num
+      bold(name, tx, y + (text.length() ? 22 : 31), ink);
+      if (text.length()) small(text, tx, y + 42, ink);
     }
     if (on) glow(c, 0, y + 1, KW, kh - 1, 32, 8);
     i++;
