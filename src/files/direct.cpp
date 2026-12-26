@@ -51,6 +51,22 @@ bool Files::read(const String& path, std::vector<uint8_t>& data, size_t max) {
   return ok;
 }
 
+bool Files::read(const String& path, const std::function<bool(const uint8_t*, size_t, size_t)>& part) {
+  Lock lock(busy_);
+  if (!there() || !SD.exists(path)) return false;
+  File f = SD.open(path, "r");
+  if (!f || f.isDirectory()) return false;
+  std::vector<uint8_t> buffer(4096);
+  const size_t size = f.size();
+  for (size_t at = 0; at < size;) {
+    const size_t n = f.read(buffer.data(), min(buffer.size(), size - at));
+    if (!n || n > size - at) { mounted_ = false; return false; }
+    if (!part(buffer.data(), n, size)) return false;
+    at += n;
+  }
+  return true;
+}
+
 bool Files::write(const String& path, const uint8_t* data, size_t len) {
   Lock lock(busy_);
   if (!there()) return false;

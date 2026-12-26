@@ -31,6 +31,7 @@
 #pragma once
 #include <Arduino.h>
 #include <FS.h>
+#include <functional>
 #include <mutex>
 #include <vector>
 #include "../link/link.h"
@@ -52,6 +53,8 @@ class Files {
   bool ready();             // there is a card. Without one it is looked for again at most every 10 s
   bool has(const String& path);
   bool read(const String& path, std::vector<uint8_t>& data, size_t max);
+  // A big file in parts, without room for all of it: part(data, length, the file's size), false: enough.
+  bool read(const String& path, const std::function<bool(const uint8_t*, size_t, size_t)>& part);
   bool write(const String& path, const uint8_t* data, size_t len);   // its folder too; to a second file first
   bool remove(const String& path);
   bool list(const String& dir, const char* ext, std::vector<String>& names);   // without ext; false: the card failed
